@@ -78,6 +78,7 @@ export function runProcess(
     });
     child.stderr.setEncoding('utf8').on('data', (chunk) => {
       if (!stderr) timeline.record('first-stderr', child.pid);
+      timeline.observeStderr(chunk);
       stderr += chunk;
     });
     child.on('error', (cause) => {

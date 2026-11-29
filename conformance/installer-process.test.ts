@@ -12,6 +12,38 @@ import {
 } from './installer-process-diagnostics.js';
 import { windowsTestShell } from './windows-test-shell.js';
 
+it('records exact allowlisted phase lines across chunks without retaining arbitrary output', () => {
+  const timeline = new ProcessTimeline();
+  const phases = [
+    ['shell started', 'shell-started'],
+    ['function loaded', 'function-loaded'],
+    ['runtime check started', 'runtime-check-started'],
+    ['PATH lookup started', 'path-lookup-started'],
+    ['PATH lookup completed', 'path-lookup-completed'],
+    ['Node version query started', 'node-version-query-started'],
+    ['Node version query completed', 'node-version-query-completed'],
+    ['Node executable query started', 'node-executable-query-started'],
+    ['Node executable query completed', 'node-executable-query-completed'],
+    ['runtime check completed', 'runtime-check-completed'],
+  ];
+  const secret = 'PRIVATE-CANARY C:\\Users\\private-person\\secret';
+  timeline.observeStderr(`${secret}\n[installer phase] ${secret}\n`);
+  timeline.observeStderr(`${'x'.repeat(10000)}[installer phase] shell started\n`);
+  timeline.observeStderr(`[installer phase] shell started ${secret}\n`);
+  timeline.observeStderr('prefix [installer phase] shell started\n');
+  expect(timeline.entries).toEqual([]);
+  for (const [phase] of phases) {
+    for (const character of `[installer phase] ${phase}\r\n`) timeline.observeStderr(character);
+  }
+  timeline.observeStderr('[installer phase] shell started\n');
+  timeline.observeStderr(`[installer phase] ${secret}`);
+  const output = processDetails({ timedOut: true, status: 1, signal: null, timeline });
+  expect(output).not.toContain(secret);
+  expect(JSON.parse(output).timeline).toEqual(
+    phases.map(([, event]) => ({ event, ms: expect.any(Number) })),
+  );
+});
+
 it('serializes only diagnostic fields, never streams, environment, paths or error text', () => {
   const secret = 'PRIVATE-CANARY C:\\Users\\private-person\\secret token=123';
   const timeline = new ProcessTimeline();
@@ -158,6 +190,7 @@ describe.skipIf(process.platform !== 'win32')('Windows shell marker witness', ()
           expect(events).toContain('exit');
           expect(events).toContain('close');
           expect(events.includes('first-stderr')).toBe(mode !== 'pre-marker');
+          expect(events.includes('shell-started')).toBe(mode !== 'pre-marker');
           expect(events.includes('forced-termination')).toBe(mode !== 'normal');
           expect(result.status).toBe(mode === 'normal' ? 0 : 1);
         } finally {
