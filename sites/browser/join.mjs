@@ -29,6 +29,8 @@ const words = {
     safety:
       'The official invitation host is sealbridge.app. Confirm the sender through a trusted channel. This short link is single-use and expires; share it only with the intended recipient. Browsers, extensions and chat history may retain the link. This page does not read the invitation contents or send them to a server; it cannot verify the sender or availability. Import it in Desktop or CLI on your PC.',
     copied: 'Copied.',
+    missingLink:
+      'No invitation found. Ask the sender for the complete link, including the part after #.',
     copyFailed:
       'Clipboard unavailable. Copy the link from the address bar or select the command manually.',
     shareFallback: 'Copy the link and send it to your PC.',
@@ -60,6 +62,7 @@ const words = {
     safety:
       '公式の招待ホストは sealbridge.app です。信頼できる経路で送り手を確認してください。この短いリンクは 1 回限りで期限があります。意図した相手だけに送ってください。ブラウザや拡張機能、チャット履歴にリンクが残る場合があります。このページは招待の中身を読まず、サーバーにも送りません。送り手や稼働状況の検証はできません。PC の Desktop または CLI で取り込んでください。',
     copied: 'コピーしました。',
+    missingLink: '招待が見つかりません。# 以降を含む完全なリンクを送り手に確認してください。',
     copyFailed:
       'コピーできません。リンクはアドレス欄から、コマンドは選択して手動でコピーしてください。',
     shareFallback: 'リンクをコピーして PC に送ってください。',
@@ -67,7 +70,18 @@ const words = {
   },
 };
 const text = () => words[japanese ? 'ja' : 'en'];
+let noticeVersion = 0;
+async function notify(button, message) {
+  const version = ++noticeVersion;
+  const status = $('action-status');
+  status.textContent = '';
+  $(button).insertAdjacentElement('afterend', status);
+  // Leave an empty live region for a separate update, including repeated messages.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  if (version === noticeVersion) status.textContent = message;
+}
 function render() {
+  noticeVersion++;
   document.documentElement.lang = japanese ? 'ja' : 'en';
   document.title = text().title;
   for (const element of document.querySelectorAll('[data-text]'))
@@ -90,25 +104,29 @@ for (const [button, command] of [
   ['copy-accept', 'accept'],
 ]) {
   $(button).addEventListener('click', async () => {
+    if (!command && !location.hash) {
+      await notify(button, text().missingLink);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(
         command ? $(command).textContent : 'https://sealbridge.app/j' + location.hash,
       );
-      $('action-status').textContent = text().copied;
+      await notify(button, text().copied);
     } catch {
-      $('action-status').textContent = text().copyFailed;
+      await notify(button, text().copyFailed);
     }
   });
 }
 $('share-link').addEventListener('click', async () => {
   if (!navigator.share) {
-    $('action-status').textContent = text().shareFallback;
+    await notify('share-link', text().shareFallback);
     return;
   }
   try {
     await navigator.share({ url: 'https://sealbridge.app/j' + location.hash });
   } catch {
-    $('action-status').textContent = text().shareClosed;
+    await notify('share-link', text().shareClosed);
   }
 });
 render();

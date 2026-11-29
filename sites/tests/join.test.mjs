@@ -28,6 +28,7 @@ test('join actions leave the fragment opaque and run only after a click', async 
         if (!elements.has(id))
           elements.set(id, {
             textContent: id + ' command',
+            insertAdjacentElement: () => {},
             addEventListener: (event, callback) => {
               assert.equal(event, 'click');
               listeners.set('#' + id, callback);
@@ -37,6 +38,7 @@ test('join actions leave the fragment opaque and run only after a click', async 
       },
     },
     location,
+    setTimeout,
     navigator: {
       language: 'ja-JP',
       sendBeacon: deny,

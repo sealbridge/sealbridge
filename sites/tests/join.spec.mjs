@@ -35,7 +35,7 @@ for (const port of [4173, 4174])
     for (const [button, command] of [
       ['copy-install', 'curl -fsSL https://sealbridge.dev/install.sh | sh'],
       ['copy-windows', 'irm https://sealbridge.dev/install.ps1 | iex'],
-      ['copy-accept', 'sealbridge accept --paste --alias reviewer'],
+      ['copy-accept', 'sealbridge accept --paste'],
     ]) {
       await page.locator('#' + button).click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
