@@ -4,6 +4,10 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Fixed
+
+- Available from 0.10.3: owners can explicitly withdraw a retained expired outgoing connection request, then use a fresh invitation and fresh consent to reconnect, including after the peer changes agent keys. Use `connections status` to find the old request ID when it no longer appears in `list`. (#354)
+
 ## [0.10.2] - 2026-11-28
 
 **Upgrade action for CI, root containers, WSL and Claude/Codex development users:** locally executing workers refuse startup with effective UID zero. Run them as a dedicated non-root user with a writable data directory; do not use sudo. Standalone local gateway execution is guarded separately; internal task gateways do not block remote OpenAI or board-claim completion. Stdio MCP and local notification commands require the local startup check; remote MCP and URL notifications do not. The official image already uses `USER node`. Requester and administration commands, and Windows, are unaffected. An operator may explicitly set `SEALBRIDGE_ALLOW_ROOT_LOCAL_EXECUTION=1` in the launch environment only; every overridden startup warns locally. This is never persisted or read from peer/task data, does not approve work, and does not disable root OCI ownership handling or its warning.

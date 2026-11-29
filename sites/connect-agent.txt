@@ -121,6 +121,8 @@ Before running, use sealbridge invites list (or MCP acp_list_invites {}) with th
   sealbridge connections confirm-invite <invite-alias> --role requester
   sealbridge connections list --role requester
   sealbridge connections sync --role requester --relay https://relay.sealbridge.dev --once
+Use the invitation's relay; the URL above is an example for the default relay.
+招待の relay を指定します。上記 URL は既定の relay を使う場合の例です。
 Connected means limited with no expiry. Every limited task requires inspection and
 human opening. The standalone CLI displays full validated task content as literal
 JSON with terminal controls escaped. tasks list/show select individual held IDs;
