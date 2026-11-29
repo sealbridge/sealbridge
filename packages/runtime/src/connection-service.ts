@@ -53,6 +53,11 @@ export interface ConnectionConsent {
   requestDigest: string;
   decidedAt: string;
 }
+export interface ExpiredConnectionReplacement {
+  requestId: string;
+  /** From the verified local invitation store, for older offers with a longer deadline. */
+  expiredInviteToken?: string;
+}
 export interface ConnectionOutboxEntry {
   id: string;
   requestId: string;
@@ -99,6 +104,7 @@ export interface ConnectionPersistencePort {
     consent: Signed<ConnectionConsent>,
     outbox: ConnectionOutboxEntry,
     now: number,
+    replacement?: ExpiredConnectionReplacement,
   ): Promise<void>;
   recordIncoming(offer: ConnectionOffer, now: number): Promise<'pending' | 'accepted'>;
   accept(commit: ConnectionAcceptanceCommit): Promise<void>;
@@ -282,6 +288,7 @@ export class ConnectionService {
     inviteToken?: string;
     originProposalDigest?: string;
     deferDelivery?: boolean;
+    replaceExpired?: ExpiredConnectionReplacement;
   }): Promise<ConnectionServiceResult> {
     const invite =
       input.inviteToken === undefined
@@ -317,6 +324,9 @@ export class ConnectionService {
       this.options.owner,
     );
     const consent = await this.review(invite ? 'confirm-invite' : 'outgoing', request);
+    // Owner review can outlast the fresh invitation; do not retire the old offer in that case.
+    if (input.replaceExpired && input.inviteToken !== undefined)
+      this.invite(input.inviteToken, input.toOwnerDid);
     const offer = this.offer(request, true, peerCard);
     const outbox = this.outbox(
       {
@@ -326,7 +336,14 @@ export class ConnectionService {
       },
       offer.expiresAt,
     );
-    await this.options.persistence.recordOutgoing(offer, consent, outbox, this.now());
+    if (input.replaceExpired && !invite) throw new Error('CONNECTION_NOT_PENDING');
+    await this.options.persistence.recordOutgoing(
+      offer,
+      consent,
+      outbox,
+      this.now(),
+      input.replaceExpired,
+    );
     const delivered = input.deferDelivery ? true : await this.flushOutbox();
     return {
       requestId: offer.requestId,

@@ -54,15 +54,34 @@ runtime・CLI・MCP は所有者ごとの永続化と検査の口を接続して
 
 ## 接続状態の照会
 
-`connections confirm-invite reviewer --role requester` の後、必要な間隔で
+実行前に同じ requester の鍵で `sealbridge invites list`（または MCP の `acp_list_invites {}`）を呼び、対象の項目の `invites[].alias` で `<invite-alias>` を置き換えます。
+`connections confirm-invite <invite-alias> --role requester` の後、必要な間隔で
 `connections sync --once --role requester --relay https://relay.sealbridge.dev`
-（招待の relay を指定）を実行し、`connections status reviewer --role requester` で照会します。
+（招待の relay を指定）を実行し、`connections status <invite-alias> --role requester` で照会します。
 1回の sync は最大1件の制御封筒を処理するため、必要に応じて繰り返します。常駐プロセスは不要です。
 status は JSON を返し、保存済み workerRef または相手の所有者 DID も指定できます。
 既定の役割は requester です。alias と保存済み参照は相手の所有者を選ぶため、同じ所有者の
 複数の招待は同じ現在の接続を返します。期限切れを含む保存済み参照には既存の InviteStore と
 保管方式の検証を適用し、不明な参照は `INVITE_NOT_FOUND` です。ローカルの鍵がない場合は
 ファイルを作らず `{"role":"requester","status":"none","state":"none"}` を返します。DID 指定では招待ストアを読みません。
+
+`status` は保存済み招待を削除した後も接続名を受け付けます。名前が重複する場合や、接続と
+招待の名前が別の相手を指す場合は明示的に失敗するため、DID または保存済み参照を指定します。
+requester の `sync` は `--relay` 省略時に設定済みの既定 relay（未設定なら `https://relay.sealbridge.dev`）を使用します。
+別の relay に切り替える場合は `--relay` を指定してください。
+
+招待の期限切れで接続が保留された場合は、同じ相手から新しい招待を受け取り、
+`sealbridge accept --paste` で取り込み、
+`sealbridge connections confirm-invite <保存済み参照> --role requester` を実行します。
+所有者の確認を改めて求め、保存済みの署名付き招待から期限切れを検証できる場合に限って
+古い送信申込を一度の書き込みで置き換えます。有効な申込と成立済みの接続は保持します。
+古い招待を削除済みで申込自体は期限内の場合は、`connections list` で ID を確認し、
+`connections withdraw <requestId> --role requester` で明示的に取り下げてから新しい招待を確認します。
+相手の承認後に sync と status を実行してください。接続名による依頼には引き続き `connected` が必要です。
+
+明示指定した招待別名は、期限切れ後に同じ所有者 DID・エージェント DID・relay の招待でのみ再利用できます。
+古い招待は保管用の別名と元の保存済み参照で残り、その参照が新しい招待に切り替わることはありません。
+招待の取り込みだけでは接続や仕事への同意を付与しません。
 
 `WorkerTrustStore.connectionStatus(peerOwnerDid): ConnectionStatus` は所有者ごとの
 記録を一度読み、ストアに注入した時計で判定します。照会では受信・送信・削除・内容の検査・

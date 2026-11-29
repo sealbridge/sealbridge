@@ -96,9 +96,9 @@ export class ConnectionRouter {
     };
     const persistence = new StoredConnectionExchange(options.store);
     const recordOutgoing = persistence.recordOutgoing.bind(persistence);
-    persistence.recordOutgoing = async (offer, consent, outbox, now) => {
+    persistence.recordOutgoing = async (offer, consent, outbox, now, replacement) => {
       const before = options.store.listConnections();
-      await recordOutgoing(offer, consent, outbox, now);
+      await recordOutgoing(offer, consent, outbox, now, replacement);
       if (offer.inviteDigest) {
         const connections = options.store.listConnections(),
           peer = connections.find((c) => c.peerOwnerDid === offer.toOwnerDid)!;

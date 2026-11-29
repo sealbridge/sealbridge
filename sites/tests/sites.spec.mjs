@@ -343,9 +343,7 @@ for (const lang of ['en', 'ja']) {
       .getByRole('link', { name: ja ? 'はじめてのレビューへ' : 'Set up your first review' })
       .click();
     await expect(page).toHaveURL(`${site}/${lang}/get-started/`);
-    await expect(page.locator('#with-friend')).toContainText(
-      'sealbridge accept --paste --alias reviewer',
-    );
+    await expect(page.locator('#with-friend code')).toHaveText('sealbridge accept --paste');
     await expect(page.locator('#with-friend')).toContainText(
       ja ? '仕事は承認されません' : 'approves no work',
     );

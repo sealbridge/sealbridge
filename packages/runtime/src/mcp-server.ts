@@ -16,6 +16,7 @@ import {
   localConnections,
   connectionAcceptanceWarning,
   connectionTargetGuidance,
+  connectionTargetErrorDetails,
 } from './connection-target.js';
 import { connectionAutoAccept } from './auto-accept.js';
 import { autoAcceptPolicy } from '@acp/core';
@@ -618,7 +619,11 @@ export class AcpMcpServer {
         if (error instanceof RpcError) throw error;
         const code = error instanceof Error ? error.message.split(':')[0] : '';
         return toolResult(
-          { error: code, nextStep: connectionTargetGuidance(code) ?? 'Use acp_list_connections.' },
+          {
+            error: code,
+            nextStep: connectionTargetGuidance(code) ?? 'Use acp_list_connections.',
+            ...connectionTargetErrorDetails(error),
+          },
           true,
         );
       }
@@ -770,7 +775,11 @@ export class AcpMcpServer {
       if (error instanceof RpcError) throw error;
       const code = error instanceof Error ? error.message.split(':')[0] : '';
       const guidance = connectionTargetGuidance(code);
-      if (guidance) return toolResult({ error: code, nextStep: guidance }, true);
+      if (guidance)
+        return toolResult(
+          { error: code, nextStep: guidance, ...connectionTargetErrorDetails(error) },
+          true,
+        );
       if (
         /^(?:PROTOCOL_|CONNECTION_|INVALID_CONNECTION_|QUARANTINE_|INSPECTION_|ACCESS_MODE_REMOVED|INVITE_REFERENCE_UNAVAILABLE)/.test(
           code,

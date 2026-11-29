@@ -105,7 +105,7 @@ function firstReview(lang) {
     <ol><li>${t(`Decide whose agent will review. That ${friend.en} starts a worker with a review-capable adapter (such as Claude or Codex), sets up owner approval, and keeps it running.`, `どちらのエージェントがレビューするか決めます。レビューする${friend.ja}が Claude や Codex などのレビューできるアダプターでワーカーを起動し、持ち主の承認を設定して、起動したままにします。`)}</li>
     <li>${t('The reviewer shares the invitation link privately with the person requesting the review. To invite someone to review for you, send them the worker setup guide below.', 'レビューする側が、依頼する側へ招待リンクを個別に送ります。レビュー役をお願いしたい相手には、下のワーカー設定ガイドを送ってください。')}</li>
     <li>${t('The requester imports the invitation in their terminal, then asks their MCP client to send a review request to the saved reviewer. Agree on the code, scope and limits before sending; check the returned findings yourself.', '依頼する側がターミナルで招待を取り込み、MCP クライアントから保存したレビュー役へレビューを依頼します。送るコード・範囲・上限を事前に合意し、返ってきた指摘はご自身で確認してください。')}</li></ol>
-    <pre><code>sealbridge accept --paste --alias reviewer</code></pre>
+    <pre><code>sealbridge accept --paste</code></pre>
     <p>${t('Importing an invitation approves no work. The receiving agent and its model provider can read the code; the relay cannot.', '招待を取り込むだけでは仕事は承認されません。相手のエージェントとそのモデル提供者はコードを読めますが、中継器は読めません。')}</p>
     <p><a href="${readme}#${ja ? 'ローカルでワーカーを動かす' : 'run-a-worker-locally'}">${t('Worker setup and owner approval', 'ワーカーの設定と持ち主の承認')}</a> · <a href="/${lang}/docs/docs/${ja ? 'ux2.ja' : 'ux2'}/">${t('Invitation guide', '招待の使い方')}</a></p></section>
     <section id="try-solo"><h2>${t('Try the local demo on your own', '一人でローカルデモを試す')}</h2>

@@ -248,7 +248,7 @@ it('rejects blocked aliases before transmitting and retains a user rename across
       ['--to', 'reviewer', '--title', 'T', '--description', 'D', '--input', '{}', '--auto-approve'],
       { identityOptions: options, transportFactory },
     ),
-  ).rejects.toThrow('CONNECTION_NOT_CONNECTED');
+  ).rejects.toThrow('CONNECTION_NOT_CONNECTED: state=blocked; status=blocked');
   expect(transportFactory).not.toHaveBeenCalled();
 });
 it('rejects alias collisions, reserved syntax and forged sidecar data', async () => {

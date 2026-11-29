@@ -2,6 +2,9 @@
 import { cliName } from './distribution.js';
 import { localConnectionKeys, localConnections } from './connection-target.js';
 import { ConnectionAliases } from '@acp/runtime';
+import { selectApplicationRelay } from '@acp/runtime/relay-selection';
+import { readApplicationConfig } from '@acp/runtime/application-config';
+import type { ExpiredConnectionReplacement } from '@acp/runtime';
 import { attachHeldDeliveryStatus } from '@acp/runtime';
 import { createInterface } from 'node:readline/promises';
 import { createSignedAgentCard } from '@acp/core';
@@ -233,18 +236,38 @@ export async function connectionsCommand(
     now: options.now,
   });
   if (action === 'status') {
+    const history = store.controlSnapshot().map(({ offer }) => ({
+      peerOwnerDid: offer.fromOwnerDid === key.did ? offer.toOwnerDid : offer.fromOwnerDid,
+      peerDisplayName: offer.peerDisplayName,
+      state: 'pending' as const,
+    }));
+    const candidates = [...store.listConnections(), ...history];
+    const named =
+      ids[0].startsWith('did:') || ids[0].startsWith('saved:')
+        ? []
+        : new ConnectionAliases(key, identityOptions)
+            .list(
+              candidates.filter(
+                (c, i) => candidates.findIndex((p) => p.peerOwnerDid === c.peerOwnerDid) === i,
+              ),
+            )
+            .filter((c) => c.alias === ids[0]);
+    if (named.length > 1) throw new Error('CONNECTION_ALIAS_AMBIGUOUS');
     const saved = ids[0].startsWith('did:')
       ? undefined
       : (await InviteStore.open(key, { ...identityOptions, now: options.now }))
           .list()
           .find((i) => i.workerRef === ids[0] || i.alias === ids[0]);
-    if (!ids[0].startsWith('did:') && !saved) throw new Error('INVITE_NOT_FOUND');
+    if (saved && named[0] && saved.ownerDid !== named[0].peerOwnerDid)
+      throw new Error('CONNECTION_TARGET_CONFLICT');
+    if (!ids[0].startsWith('did:') && !saved && !named[0]) throw new Error('INVITE_NOT_FOUND');
     output(
       JSON.stringify({
         localOwnerDid: key.did,
         role,
         ...(saved ? { workerRef: saved.workerRef, alias: saved.alias } : {}),
-        ...store.connectionStatus(saved?.ownerDid ?? ids[0]),
+        ...(!saved && named[0] ? { alias: named[0].alias } : {}),
+        ...store.connectionStatus(named[0]?.peerOwnerDid ?? saved?.ownerDid ?? ids[0]),
       }),
     );
     return;
@@ -381,6 +404,14 @@ export async function connectionsCommand(
     relayUrl =
       flags.get('--relay') ??
       (connection && 'relayUrl' in connection ? connection.relayUrl : undefined);
+  let replaceExpired: ExpiredConnectionReplacement | undefined;
+  if (action === 'sync' && !relayUrl) {
+    const allowPrivateRelay = flags.has('--allow-private-relay');
+    relayUrl = selectApplicationRelay({
+      fallbackCandidates: readApplicationConfig({ ...identityOptions, allowPrivateRelay }).relays,
+      allowPrivateRelay,
+    }).relay as string;
+  }
   if (action === 'confirm-invite') {
     const invites = await InviteStore.open(key, {
       ...identityOptions,
@@ -393,13 +424,35 @@ export async function connectionsCommand(
     to = saved.invite.ownerDid;
     relayUrl = saved.invite.relayUrl;
     const existing = store.listConnections().find((c) => c.peerOwnerDid === to);
+    const previous = store
+      .controlSnapshot()
+      .find(
+        (r) =>
+          r.direction === 'outgoing' &&
+          r.active &&
+          r.offer.toOwnerDid === to &&
+          r.offer.requestId === store.connectionStatus(to).requestId,
+      );
+    const expiredInviteToken = previous?.offer.inviteDigest
+      ? invites.expiredBindingToken(previous.offer.inviteDigest, to)
+      : undefined;
+    const expired =
+      previous &&
+      !previous.accepted &&
+      (Date.parse(previous.offer.expiresAt) <= (options.now?.() ?? Date.now()) ||
+        expiredInviteToken !== undefined);
     if (
       existing?.state === 'connected' ||
-      (existing && 'outgoing' in existing && existing.outgoing)
+      (existing && 'outgoing' in existing && existing.outgoing && !expired)
     ) {
       output(JSON.stringify({ peerOwnerDid: to, state: existing.state }));
       return;
     }
+    if (expired)
+      replaceExpired = {
+        requestId: previous.offer.requestId,
+        ...(expiredInviteToken ? { expiredInviteToken } : {}),
+      };
   }
   if (
     action === 'connect-prior' &&
@@ -458,6 +511,7 @@ export async function connectionsCommand(
     toOwnerDid: to,
     message: flags.get('--message'),
     inviteToken: token,
+    replaceExpired,
   });
   output(JSON.stringify({ ...result, ...router.inviteNaming(to) }));
 }

@@ -61,9 +61,10 @@ See [connections admission](admission.md) for the live CLI/MCP, explicit consent
 
 ## Querying connection status
 
-After `connections confirm-invite reviewer --role requester`, periodically run
+Before running, use `sealbridge invites list` (or MCP `acp_list_invites {}`) with the same requester identity and replace `<invite-alias>` with the selected entry's `invites[].alias`.
+After `connections confirm-invite <invite-alias> --role requester`, periodically run
 `connections sync --once --role requester --relay https://relay.sealbridge.dev`
-(use the invitation's relay), then `connections status reviewer --role requester`.
+(use the invitation's relay), then `connections status <invite-alias> --role requester`.
 One sync processes at most one control envelope; repeat as needed. A continuous
 process is not required. The status command returns JSON and also accepts an exact
 saved workerRef or peer owner DID. Its default role is requester. Aliases and saved
@@ -72,6 +73,27 @@ same current connection. Saved references use existing InviteStore/backend
 validation, including for expired invites; a missing reference is `INVITE_NOT_FOUND`.
 Without a local identity it returns `{"role":"requester","status":"none","state":"none"}` without
 creating files. DID queries do not read the invite store.
+
+`status` also accepts connection names after the saved invitation is removed.
+Ambiguous names and names identifying different peers in the connection and invitation
+stores fail explicitly; use a DID or exact saved reference to disambiguate.
+Requester `sync` uses the configured relay default (otherwise `https://relay.sealbridge.dev`)
+when `--relay` is omitted; specify `--relay` to override it.
+
+For a pending connection whose invitation expired, obtain a fresh invitation from the
+same peer, import it with `sealbridge accept --paste`, then run
+`sealbridge connections confirm-invite <saved reference> --role requester`.
+This requires fresh owner confirmation. Retained, verified expiry evidence allows the
+old outgoing request to be replaced atomically; valid offers and established connections
+are preserved. If the old invitation was removed and the request itself has not expired,
+use `connections list`, explicitly `connections withdraw <requestId> --role requester`,
+then confirm the fresh invitation. After the peer accepts, sync and check status again.
+Delegation by connection name still requires `connected`.
+
+An explicitly supplied invitation alias can be reused after expiry only for the same
+owner DID, agent DID and relay. The expired invitation remains under an archival alias
+and its original saved reference; that reference never resolves to the new invitation.
+Importing still grants no connection or task consent.
 
 `WorkerTrustStore.connectionStatus(peerOwnerDid): ConnectionStatus` reads one
 owner-local snapshot and the store's injected clock. Neither API polls, sends,

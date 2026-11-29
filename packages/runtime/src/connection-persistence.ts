@@ -5,6 +5,7 @@ import {
   verifyEnvelope,
   verifyConnectionAccepted,
   verifyConnectionAck,
+  parseAndVerifyInviteToken,
 } from '@acp/core';
 import type { ConnectionAccepted, Signed } from '@acp/core';
 import { inviteBindingEligibility } from './connection-records.js';
@@ -172,7 +173,9 @@ export class StoredConnectionExchange implements ConnectionPersistencePort {
     return this.lookup(id, 'incoming');
   }
   async recordOutgoing(
-    ...[o, consent, outbox, now]: Parameters<ConnectionPersistencePort['recordOutgoing']>
+    ...[o, consent, outbox, now, replacement]: Parameters<
+      ConnectionPersistencePort['recordOutgoing']
+    >
   ) {
     this.store.updateControls((s) => {
       if (
@@ -180,6 +183,52 @@ export class StoredConnectionExchange implements ConnectionPersistencePort {
         consent.payload.requestDigest !== o.requestDigest
       )
         throw new Error('CONNECTION_NOT_PENDING');
+      if (replacement) {
+        const peer = this.peer(o);
+        const c = s.connections.find((c) => c.peerOwnerDid === peer);
+        const old = s.controls?.find((r) => r.offer.requestId === replacement.requestId);
+        const expiredInvite = replacement.expiredInviteToken
+          ? parseAndVerifyInviteToken(replacement.expiredInviteToken, now, {
+              allowExpired: true,
+              allowPrivateRelay: true,
+            })
+          : undefined;
+        const expiredBinding =
+          expiredInvite &&
+          old &&
+          digest(expiredInvite) === old.offer.inviteDigest &&
+          expiredInvite.ownerDid === peer &&
+          expiredInvite.agentDid === old.offer.peerAgentDid &&
+          expiredInvite.relayUrl === old.offer.relayUrl &&
+          Math.min(
+            Date.parse(expiredInvite.expiresAt),
+            Date.parse(expiredInvite.agentCard.payload.expiresAt),
+          ) <= now;
+        if (
+          !o.inviteDigest ||
+          s.denials.includes(peer) ||
+          c?.state === 'connected' ||
+          (!old && c?.outgoing && c.outgoing.expiresAt > now) ||
+          (c?.outgoing && c.outgoing.requestId !== replacement.requestId) ||
+          (old &&
+            (!old.active ||
+              old.accepted ||
+              old.direction !== 'outgoing' ||
+              old.offer.toOwnerDid !== peer ||
+              old.offer.fromOwnerDid !== this.store.ownerDid ||
+              old.offer.relayUrl !== o.relayUrl ||
+              old.offer.peerAgentDid !== o.peerAgentDid ||
+              old.offer.inviteDigest === o.inviteDigest ||
+              !(Date.parse(old.offer.expiresAt) <= now || expiredBinding)))
+        )
+          throw new Error('CONNECTION_NOT_PENDING');
+        // The old offer may already have been pruned at its signed deadline.
+        if (old) {
+          old.active = false;
+          old.outbox = [];
+        }
+        if (c) delete c.outgoing;
+      }
       const r = this.record(s, o, 'outgoing', now);
       r.consent = structuredClone(consent);
       r.consentDigest = digest(consent);

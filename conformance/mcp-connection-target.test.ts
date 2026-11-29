@@ -12,6 +12,7 @@ import {
 } from '../packages/core/src/index.js';
 import {
   AcpMcpServer,
+  ConnectionAliases,
   connectionTarget,
   InviteStore,
   PolicyAutoApprovalProvider,
@@ -156,6 +157,23 @@ it('shares CLI resolution: unknown/ambiguous names, different-DID conflict, same
     expect((await call(server, 'acp_delegate_task', { ...selector, title: 'T' })).error).toBe(
       'INVITE_EXPIRED',
     );
+  expect(factory).not.toHaveBeenCalled();
+});
+it('returns the actual connection state and recovery guidance through MCP without sending', async () => {
+  const f = await connect('requester', 'Reviewer');
+  new ConnectionAliases(f.key, options).rename(f.peer.did, 'reviewer', f.store.listConnections());
+  f.store.block(f.peer.did);
+  const factory = vi.fn();
+  const server = new AcpMcpServer({ identityOptions: options, transportFactory: factory });
+  const result = await call(server, 'acp_delegate_task', { to: 'reviewer', title: 'T' });
+  expect(result).toMatchObject({
+    isError: true,
+    error: 'CONNECTION_NOT_CONNECTED',
+    state: 'blocked',
+    status: 'blocked',
+  });
+  expect(result.nextStep).toContain('review the local block decision');
+  expect(result.nextStep).toContain('connections status');
   expect(factory).not.toHaveBeenCalled();
 });
 it.each(['requester', 'worker'] as const)(
