@@ -8,7 +8,12 @@ import { createOciWorkspace, warnOciWorkspace, warnRootOciLauncher } from './oci
 import type { OciCleanupWarning } from './oci-workspace.js';
 export type { OciCleanupWarning } from './oci-workspace.js';
 import type { Json } from '@acp/core';
-import { runSandbox, createSandboxWrapper, sanitizedEnvironment } from './index.js';
+import {
+  runSandbox,
+  createSandboxWrapper,
+  sanitizedEnvironment,
+  resolveSandboxEvaluationTimeoutMs,
+} from './index.js';
 import type { SandboxOptions } from './index.js';
 import { OCI_CONTAINER_BOUNDARY, subprocessSandboxBoundary } from './permission.js';
 import type { SandboxBoundaryMetadata } from './permission.js';
@@ -241,6 +246,7 @@ export function containerArguments(
 export async function runContainerOrSubprocessSandbox(
   options: HybridSandboxOptions,
 ): Promise<SandboxResult> {
+  const evaluationTimeoutMs = resolveSandboxEvaluationTimeoutMs(options.evaluationTimeoutMs);
   if (
     !Number.isSafeInteger(options.timeoutMs) ||
     options.timeoutMs < 1 ||
@@ -287,6 +293,7 @@ export async function runContainerOrSubprocessSandbox(
         code: options.code,
         input: options.input ?? null,
         timeoutMs: options.timeoutMs,
+        evaluationTimeoutMs,
       }),
     );
     await workspace.seal();
