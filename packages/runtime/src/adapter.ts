@@ -41,6 +41,8 @@ export interface AgentTaskContext {
   reportProgress?: (progress: ProgressPayload) => void | Promise<void>;
   signal: AbortSignal;
   workspaceDir: string;
+  /** Local diagnostic only, never a progress or protocol event. */
+  reportOciCleanupWarning?: (warning: import('@acp/sandbox').OciCleanupWarning) => void;
   /**
    * Host-reported isolation. `level` is the path that ran (`subprocess_restricted`
    * or `oci_container`), not a label chosen by task code. `boundary` is set by
@@ -49,6 +51,8 @@ export interface AgentTaskContext {
   reportIsolation?: (level: string, boundary?: SandboxBoundaryMetadata) => void;
 }
 export interface AgentAdapter {
+  /** Local host startup validation, before worker registration or acceptance. */
+  assertStartup?: () => void;
   /** Host guarantee; omit for arbitrary code, command execution or unknown access. */
   /** Host-selected model for token cost accounting; never inferred from peer input. */
   readonly billingModel?: string;
