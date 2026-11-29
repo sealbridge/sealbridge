@@ -314,8 +314,8 @@ export async function runContainerOrSubprocessSandbox(
       // Register before any completion path (including an already-aborted signal).
       owned = ownProcess(child);
       let done = false,
-        buffer = '',
         calls = 0;
+      let buffer: Buffer = Buffer.alloc(0);
       let serial = Promise.resolve();
       const finish = (error?: Error, value?: Json) => {
         if (done) return;
@@ -328,12 +328,15 @@ export async function runContainerOrSubprocessSandbox(
       const timer = setTimeout(() => finish(new Error('SANDBOX_TIMEOUT')), options.timeoutMs);
       const onData = (chunk: Buffer) => {
         if (done) return;
-        buffer += chunk.toString();
-        if (buffer.length > 1048576) return finish(new Error('SANDBOX_MESSAGE_LIMIT'));
+        if (buffer.length + chunk.length > 1048576)
+          return finish(new Error('SANDBOX_MESSAGE_LIMIT'));
+        // Keep incomplete UTF-8 sequences as bytes until the JSONL frame ends.
+        // Count received bytes, including partial characters, before allocation.
+        buffer = Buffer.concat([buffer, chunk]);
         let index;
-        while ((index = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, index);
-          buffer = buffer.slice(index + 1);
+        while ((index = buffer.indexOf(0x0a)) >= 0) {
+          const line = buffer.subarray(0, index).toString('utf8');
+          buffer = buffer.subarray(index + 1);
           serial = serial
             .then(async () => {
               if (done) return;
