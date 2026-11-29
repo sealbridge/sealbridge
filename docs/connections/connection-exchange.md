@@ -74,36 +74,26 @@ validation, including for expired invites; a missing reference is `INVITE_NOT_FO
 Without a local identity it returns `{"role":"requester","status":"none","state":"none"}` without
 creating files. DID queries do not read the invite store.
 
-Release note: The following are available from sealbridge npm package 0.10.3
-(CLI 0.10.3 and later):
-
-- Querying `connections status` by connection name, including the name ambiguity/conflict errors described below.
-- Using the default relay for requester `connections sync` when `--relay` is omitted.
-- Replacing an expired pending connection request with a fresh invitation, including recovery when the retained invitation has expired.
-- Reusing an expired invitation's explicit alias for the same peer and relay.
-
-This version requirement applies only to these additions. `accept --paste`,
-`invites list`, `connections confirm-invite`, and requester `connections sync`
-with an explicit `--relay` are already available in 0.10.2.
-
 `status` also accepts connection names after the saved invitation is removed.
 Ambiguous names and names identifying different peers in the connection and invitation
 stores fail explicitly; use a DID or exact saved reference to disambiguate.
+Release note: This connection-name lookup and its ambiguity/conflict errors are available from sealbridge npm package 0.10.3 (CLI 0.10.3 and later).
+
 Requester `sync` uses the configured relay default (otherwise `https://relay.sealbridge.dev`)
-when `--relay` is omitted; specify `--relay` to override it.
+when `--relay` is omitted (available from sealbridge npm package 0.10.3; CLI 0.10.3 and later); specify `--relay` to override it.
 
 For a pending connection whose invitation expired, obtain a fresh invitation from the
 same peer, import it with `sealbridge accept --paste`, then run
 `sealbridge connections confirm-invite <saved reference> --role requester`.
 This requires fresh owner confirmation. Retained, verified expiry evidence allows the
-old outgoing request to be replaced atomically; valid offers and established connections
+old outgoing request to be replaced atomically (available from sealbridge npm package 0.10.3; CLI 0.10.3 and later); valid offers and established connections
 are preserved. If the old invitation was removed and the request itself has not expired,
 use `connections list`, explicitly `connections withdraw <requestId> --role requester`,
 then confirm the fresh invitation. After the peer accepts, sync and check status again.
 Delegation by connection name still requires `connected`.
 
 An explicitly supplied invitation alias can be reused after expiry only for the same
-owner DID, agent DID and relay. The expired invitation remains under an archival alias
+owner DID, agent DID and relay (available from sealbridge npm package 0.10.3; CLI 0.10.3 and later). The expired invitation remains under an archival alias
 and its original saved reference; that reference never resolves to the new invitation.
 Importing still grants no connection or task consent.
 
