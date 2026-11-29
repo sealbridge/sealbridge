@@ -331,21 +331,32 @@ it.each(['ino', 'dev'] as const)(
     let targetFd: number | undefined;
     let closes = 0;
     const read = vi.fn(fs.readSync);
+    const inspected = 2n ** 53n + 4n;
+    const opened = inspected + 1n;
+    expect(inspected).toBeGreaterThan(2n ** 53n);
+    expect(Number(inspected)).toBe(Number(opened));
     vi.spyOn(performance, 'now').mockReturnValue(0);
     const reader = new WorkerTrustStore(f.owner, {
       ...f.options,
       fs: {
         ...fs,
+        lstatSync: ((path: fs.PathLike, options?: fs.StatOptions) => {
+          const stat = options?.bigint ? fs.lstatSync(path, { bigint: true }) : fs.lstatSync(path);
+          if (path === f.path)
+            if (typeof stat.ino === 'bigint') (stat as fs.BigIntStats)[field] = inspected;
+            else (stat as fs.Stats)[field] = Number(inspected);
+          return stat;
+        }) as typeof fs.lstatSync,
         openSync: ((...args: Parameters<typeof fs.openSync>) => {
           const fd = fs.openSync(...args);
           if (args[0] === f.path) targetFd = fd;
           return fd;
         }) as typeof fs.openSync,
-        fstatSync: ((fd: number) => {
-          const stat = fs.fstatSync(fd);
-          // NTFS inode numbers can exceed Number.MAX_SAFE_INTEGER, where +1
-          // may round back to the same number. Force a representable mismatch.
-          if (fd === targetFd) stat[field] = stat[field] === 0 ? 1 : 0;
+        fstatSync: ((fd: number, options?: fs.StatOptions) => {
+          const stat = options?.bigint ? fs.fstatSync(fd, { bigint: true }) : fs.fstatSync(fd);
+          if (fd === targetFd)
+            if (typeof stat.ino === 'bigint') (stat as fs.BigIntStats)[field] = opened;
+            else (stat as fs.Stats)[field] = Number(opened);
           return stat;
         }) as typeof fs.fstatSync,
         readSync: read as typeof fs.readSync,

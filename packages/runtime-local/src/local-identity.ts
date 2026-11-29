@@ -107,11 +107,17 @@ export function checkPath(
     if (errno(error) !== 'ENOENT') throw error;
   }
 }
-export function checkStat(stat: fs.Stats, directory = false): void {
+export function checkStat(stat: fs.Stats | fs.BigIntStats, directory = false): void {
   if (directory ? !stat.isDirectory() : !stat.isFile()) throw failure('IDENTITY_INVALID');
-  if (process.platform !== 'win32' && stat.uid !== process.getuid!())
+  if (
+    process.platform !== 'win32' &&
+    stat.uid !== (typeof stat.uid === 'bigint' ? BigInt(process.getuid!()) : process.getuid!())
+  )
     throw failure('IDENTITY_INVALID');
-  if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)
+  if (
+    process.platform !== 'win32' &&
+    (typeof stat.mode === 'bigint' ? (stat.mode & 0o077n) !== 0n : (stat.mode & 0o077) !== 0)
+  )
     throw failure(
       directory
         ? 'DATA_DIR_PERMISSIONS: private directory required; run chmod 700 on the data directory (所有者専用の権限にしてください)'

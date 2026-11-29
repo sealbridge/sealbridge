@@ -192,17 +192,17 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
         }
       }
       checkPath(path, io, this.platform);
-      const before = io.lstatSync(path);
+      const before = io.lstatSync(path, { bigint: true });
       observed = true;
       checkStat(before);
-      if (before.size > ceiling) throw new Error();
+      if (before.size > BigInt(ceiling)) throw new Error();
       fd = io.openSync(
         path,
         fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
       );
-      const stat = io.fstatSync(fd);
+      const stat = io.fstatSync(fd, { bigint: true });
       checkStat(stat);
-      if (stat.size > ceiling) throw new Error();
+      if (stat.size > BigInt(ceiling)) throw new Error();
       // Only read the file whose type/ownership we inspected; a rename must
       // restart all checks, never waive the inode/device comparison.
       if (stat.ino !== before.ino || stat.dev !== before.dev)
