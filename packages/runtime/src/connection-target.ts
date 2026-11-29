@@ -61,7 +61,27 @@ export async function connectionTarget(
     throw new Error(
       'CONNECTION_ALIAS_AMBIGUOUS: use connections list and rename by peer DID with --role or --key',
     );
-  if (!matches.length && named.length) throw new Error('CONNECTION_NOT_CONNECTED');
+  if (!matches.length && named.length) {
+    const { key, connection } = named[0];
+    const store = new WorkerTrustStore(key, {
+      path: workerIntakePath(key.did, options),
+      fs: options.fs,
+      platform: options.platform,
+      now: options.now,
+    });
+    const status = store.connectionStatus(connection.peerOwnerDid);
+    throw new Error(
+      `CONNECTION_NOT_CONNECTED: state=${status.state}; status=${status.status}. ` +
+        (status.status === 'pending_peer'
+          ? 'Waiting for the peer. After peer acceptance, run sealbridge connections sync --once --role requester. '
+          : status.status === 'blocked'
+            ? 'This peer is blocked; review the local block decision. '
+            : '') +
+        `Run sealbridge connections status ${connection.peerOwnerDid} --role requester with the same identity. ` +
+        'If the invitation expired, obtain a fresh invitation from the same peer, run sealbridge accept --paste, then connections confirm-invite <saved reference> (owner confirmation required). ' +
+        'For older requests without retained expiry evidence, use connections list and connections withdraw <requestId> before confirming the new invitation.',
+    );
+  }
   if (!matches.length) throw new Error('CONNECTION_NOT_FOUND');
   return matches[0];
 }
@@ -90,6 +110,6 @@ export function connectionTargetGuidance(code: string) {
       list
     );
   if (code === 'CONNECTION_NOT_CONNECTED')
-    return 'This peer is not connected. / この相手とは接続されていません。' + list;
+    return 'This peer is not connected. Check connections status <name|DID> with the same role/key; sync after peer acceptance, or confirm a fresh invitation if the old one expired. / 未接続です。同じ役割・鍵で connections status <名前|DID> を確認し、相手の承認後に sync、期限切れなら新しい招待で confirm-invite を実行してください。';
   return undefined;
 }

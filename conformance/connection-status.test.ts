@@ -15,6 +15,8 @@ import { generateKeyPair, signPayload } from '../packages/core/src/index.js';
 import type { KeyPair } from '../packages/core/src/index.js';
 import {
   ConnectionRouter,
+  ConnectionAliases,
+  connectionTarget,
   HeldRequestReview,
   InviteStore,
   KeychainSecretStore,
@@ -284,6 +286,130 @@ it('projects offer expiry without modifying files and returns none after existin
   expect(readFileSync(path)).toEqual(bytes);
   f.store(f.owner).updateControls(() => {});
   expect(await f.status()).toMatchObject({ status: 'none' });
+});
+
+it('resolves a connection alias without a saved invitation and rejects conflicting identities', async () => {
+  const f = await fixture();
+  await f.confirm();
+  const aliases = new ConnectionAliases(f.owner, f.identityOptions);
+  aliases.rename(f.peer.did, 'partner', f.store(f.owner).listConnections());
+  expect(await f.status('partner')).toMatchObject({
+    peerOwnerDid: f.peer.did,
+    status: 'pending_peer',
+  });
+  const foreign = generateKeyPair();
+  f.invites.import(invite(foreign), 'partner');
+  await expect(f.status('partner')).rejects.toThrow('CONNECTION_TARGET_CONFLICT');
+  f.invites.remove('partner');
+  f.invites.remove(f.saved.workerRef);
+  expect(await f.status('partner')).toMatchObject({ peerOwnerDid: f.peer.did });
+  f.advance(14 * DAY);
+  expect(await f.status('partner')).toMatchObject({ status: 'expired' });
+});
+
+it('reuses only an expired same-peer alias and requires fresh consent to recreate the request', async () => {
+  const f = await fixture();
+  await f.confirm();
+  const original = await f.status();
+  const fresh = invite(f.peer, card(f.peer), EPOCH + 3 * DAY);
+  expect(() => f.invites.import(fresh, f.saved.alias)).toThrow('ALIAS_EXISTS');
+  f.advance(DAY);
+  expect(() =>
+    f.invites.import(
+      invite(f.peer, card(f.peer, generateKeyPair()), EPOCH + 3 * DAY),
+      f.saved.alias,
+    ),
+  ).toThrow('ALIAS_EXISTS');
+  expect(() =>
+    f.invites.import(invite(generateKeyPair(), undefined, EPOCH + 3 * DAY), f.saved.alias),
+  ).toThrow('ALIAS_EXISTS');
+  const replacement = f.invites.import(fresh, f.saved.alias);
+  expect(replacement.workerRef).not.toBe(f.saved.workerRef);
+  expect(() => f.invites.resolve(f.saved.workerRef)).toThrow('INVITE_EXPIRED');
+  f.options.review.mockResolvedValueOnce(false);
+  await expect(f.confirm()).rejects.toThrow('APPROVAL_REJECTED');
+  expect((await f.status()).requestId).toBe(original.requestId);
+  await f.confirm();
+  const pending = await f.status(replacement.workerRef);
+  expect(pending).toMatchObject({ status: 'pending_peer', peerOwnerDid: f.peer.did });
+  expect(pending.requestId).not.toBe(original.requestId);
+  await syncConnections(f.router(f.peer), { once: true });
+  await syncConnections(f.router(f.peer), { once: true });
+  await connectionsCommand(['sync', '--role', 'requester', '--relay', RELAY, '--once'], f.options);
+  expect(await f.status(replacement.workerRef)).toMatchObject({ status: 'connected' });
+});
+
+it('rejects attempts to replace a valid offer using unrelated expiry evidence', async () => {
+  const f = await fixture();
+  await f.confirm();
+  const original = await f.status();
+  const path = workerIntakePath(f.owner.did, f.identityOptions);
+  const bytes = readFileSync(path);
+  await expect(
+    f.router(f.owner).service.request({
+      toOwnerDid: f.peer.did,
+      inviteToken: invite(f.peer, card(f.peer), EPOCH + 3 * DAY),
+      replaceExpired: {
+        requestId: original.requestId,
+        expiredInviteToken: invite(generateKeyPair()),
+      },
+    }),
+  ).rejects.toThrow('CONNECTION_NOT_PENDING');
+  expect(readFileSync(path)).toEqual(bytes);
+});
+
+it('preserves a block applied while replacement owner confirmation is pending', async () => {
+  const f = await fixture();
+  await f.confirm();
+  f.advance(DAY);
+  f.invites.import(invite(f.peer, card(f.peer), EPOCH + 3 * DAY), f.saved.alias);
+  f.options.review.mockImplementationOnce(async () => {
+    f.store(f.owner).block(f.peer.did);
+    return true;
+  });
+  await expect(f.confirm()).rejects.toThrow('CONNECTION_NOT_PENDING');
+  expect(await f.status()).toMatchObject({ status: 'blocked' });
+});
+
+it('uses the public default for requester sync without a relay argument', async () => {
+  const f = await fixture();
+  await connectionsCommand(['sync', '--role', 'requester', '--once'], f.options);
+  expect(f.options.transportFactory).toHaveBeenCalledExactlyOnceWith(
+    'https://relay.sealbridge.dev',
+    f.owner,
+  );
+});
+
+it('explains the pending state and recovery steps without allowing named delegation', async () => {
+  const f = await fixture();
+  await f.confirm();
+  f.invites.remove(f.saved.workerRef);
+  await expect(
+    connectionTarget('reviewer', { ...f.identityOptions, now: f.now }, [f.owner]),
+  ).rejects.toThrow(
+    /CONNECTION_NOT_CONNECTED: state=pending; status=pending_peer.*Waiting for the peer.*connections sync.*connections confirm-invite/,
+  );
+});
+
+it('preserves a valid outgoing request and an established connection when a fresh invite is confirmed', async () => {
+  const f = await fixture();
+  await f.confirm();
+  const before = await f.status();
+  const fresh = f.invites.import(invite(f.peer, card(f.peer), EPOCH + 3 * DAY), 'fresh');
+  f.options.review.mockClear();
+  await connectionsCommand(['confirm-invite', fresh.workerRef], f.options);
+  expect((await f.status()).requestId).toBe(before.requestId);
+  expect(f.options.review).not.toHaveBeenCalled();
+  await syncConnections(f.router(f.peer), { once: true });
+  await connectionsCommand(['sync', '--role', 'requester', '--relay', RELAY, '--once'], f.options);
+  const connected = await f.status();
+  f.advance(DAY);
+  await connectionsCommand(['confirm-invite', fresh.workerRef], f.options);
+  expect(await f.status()).toMatchObject({
+    connectionId: connected.connectionId,
+    status: 'connected',
+  });
+  expect(f.options.review).not.toHaveBeenCalled();
 });
 
 it('reads version 1 stores and version 2 stores without exchange controls', async () => {

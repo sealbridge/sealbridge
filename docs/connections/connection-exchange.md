@@ -73,6 +73,27 @@ validation, including for expired invites; a missing reference is `INVITE_NOT_FO
 Without a local identity it returns `{"role":"requester","status":"none","state":"none"}` without
 creating files. DID queries do not read the invite store.
 
+`status` also accepts connection names after the saved invitation is removed.
+Ambiguous names and names identifying different peers in the connection and invitation
+stores fail explicitly; use a DID or exact saved reference to disambiguate.
+Requester `sync` defaults to `https://relay.sealbridge.dev` when `--relay` is omitted;
+specify `--relay` for a different relay.
+
+For a pending connection whose invitation expired, obtain a fresh invitation from the
+same peer, import it with `sealbridge accept --paste`, then run
+`sealbridge connections confirm-invite <saved reference> --role requester`.
+This requires fresh owner confirmation. Retained, verified expiry evidence allows the
+old outgoing request to be replaced atomically; valid offers and established connections
+are preserved. If the old invitation was removed and the request itself has not expired,
+use `connections list`, explicitly `connections withdraw <requestId> --role requester`,
+then confirm the fresh invitation. After the peer accepts, sync and check status again.
+Delegation by connection name still requires `connected`.
+
+An explicitly supplied invitation alias can be reused after expiry only for the same
+owner DID, agent DID and relay. The expired invitation remains under an archival alias
+and its original saved reference; that reference never resolves to the new invitation.
+Importing still grants no connection or task consent.
+
 `WorkerTrustStore.connectionStatus(peerOwnerDid): ConnectionStatus` reads one
 owner-local snapshot and the store's injected clock. Neither API polls, sends,
 prunes, inspects content, opens a task, or changes consent. Run sync separately to
