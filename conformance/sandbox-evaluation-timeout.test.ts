@@ -140,6 +140,24 @@ it('captures the owner limit at construction, independently of later environment
 });
 
 it.each([
+  `const splice = queue.splice;
+   queue.splice = function (...args) {
+     const until = Date.now() + 150;
+     while (Date.now() < until) {}
+     return splice.apply(this, args);
+   };
+   return input;`,
+  `await callTool('echo', {});
+   const until = Date.now() + 150;
+   while (Date.now() < until) {}
+   return input;`,
+])('completes real polling or response work longer than 100 ms', async (code) => {
+  await expect(
+    runSandbox({ code, input: { ok: true }, timeoutMs: 5000, onTool: async () => null }),
+  ).resolves.toEqual({ ok: true });
+});
+
+it.each([
   'while(true){}',
   "await callTool('echo', {}); while(true){}",
   'queue.splice=()=>{while(true){}}; await new Promise(()=>{});',
