@@ -141,9 +141,9 @@ Muse のプロキシ設定は自動で利用します。公開中継器 `https:/
 
 ## プライバシー
 
-既知の制限：鍵・共通ファイルの読み取り、requester の pending 状態、設定ストアでは、並行更新中にまれに invalid/unwritable エラーが出る場合があります。特に Windows の設定書き込みでも発生することがあります。エラーだけでデータ破損を意味するものではありません。対応は 0.10.3 後を予定しています。[#357](https://github.com/sealbridge/sealbridge/issues/357) を参照してください。
+既知の制限：0.10.3 の受け取り保存（intake）の読み取り修正後も、他の保存には制限が残ります。鍵・共通ファイルの読み取り、requester の pending 状態、設定ストアでは、並行更新中にまれに invalid/unwritable エラーが出る場合があります。特に Windows の設定書き込みでも発生することがあります。エラーだけでデータ破損を意味するものではありません。対応は 0.10.3 後を予定しています。[#357](https://github.com/sealbridge/sealbridge/issues/357) を参照してください。
 
-rootless Podman は、分離された HOME・設定領域を含むホスト CLI の環境によってイメージ置き場が見えず、コンテナーを起動できない場合があります。`--userns=keep-id` がない場合は `/work` に書き込めないことがあるため、起動元の環境でイメージの参照可否と UID 対応を確認してください。
+rootless Podman の制限は 0.10.2 以前から続いています。分離された HOME・設定領域を含むホスト CLI の環境によってイメージ置き場が見えず、コンテナーを起動できない場合があります。`--userns=keep-id` がない場合は `/work` に書き込めないことがあるため、起動元の環境でイメージの参照可否と UID 対応を確認してください。
 
 カンマを含む OCI マウントパスは未対応です。カンマのないプロファイル・一時領域を使用してください。固定入力を削除できても、空ディレクトリや CLI・出力領域が残る場合があります。強制終了、共有違反、同一性検査の失敗、I/O の未確認により、入力も残る場合があります。
 
@@ -173,7 +173,7 @@ Windows PowerShell:
 irm https://sealbridge.dev/install.ps1 | iex
 ```
 
-このソース内のインストーラーは 0.10.3 を固定します。公開サイトのインストーラーへの反映は別途デプロイ後です。Node 22 以上があれば `npm i -g sealbridge@0.10.3` や `npx sealbridge@0.10.3` も使えます。入れたあとは `sealbridge doctor`、任意で `sealbridge demo` を実行できます。PATH の案内はインストーラーに表示されます。削除はソースのチェックアウトから `sh sites/install.sh --uninstall` または `./sites/install.ps1 -Uninstall`、npm グローバルインストールなら `npm uninstall -g sealbridge` を実行します。
+このソース内のインストーラーは 0.10.3 を固定します。公開サイトのインストーラーへの反映は別途デプロイ後です。0.10.3 は npm 公開準備中です。公開後は Node 22 以上があれば `npm i -g sealbridge@0.10.3` や `npx sealbridge@0.10.3` も使えます。入れたあとは `sealbridge doctor`、任意で `sealbridge demo` を実行できます。PATH の案内はインストーラーに表示されます。削除はソースのチェックアウトから `sh sites/install.sh --uninstall` または `./sites/install.ps1 -Uninstall`、npm グローバルインストールなら `npm uninstall -g sealbridge` を実行します。
 
 ### ローカルでワーカーを動かす
 

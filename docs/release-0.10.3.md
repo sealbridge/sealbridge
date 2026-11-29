@@ -5,6 +5,7 @@ Prepare paired `sealbridge` and generated `sealbridge-local` distributions. No r
 - All versioned workspace manifests, MCP/A2A metadata and fixtures, installer pins, README package pins and site expectations target 0.10.3. The generated local distribution and both nested `dist/package.json` files inherit the root version; sites tooling remains unversioned.
 - Internal dependencies remain `workspace:*`. Node >=22, protocol 0.2.0 and `dependencies.ws: ^8.23.0` are unchanged. The lockfile has no workspace version pins to update.
 - Intake reads tolerate a bounded number of atomic replacements, distinguish `INTAKE_STORE_BUSY` from `INTAKE_STORE_INVALID`, and retain exact BigInt device/inode comparisons for large Windows file identities. (#358)
+- The release also includes unified sandbox VM evaluation with a configurable default 1-second limit (#353, #344), preservation of split multibyte OCI output and byte-based enforcement of the 1 MiB limit (#349, #345), connection-state guidance and expired-request recovery (#350, #348), and explicit withdrawal of expired outgoing connection requests before reconnecting with fresh consent (#355, #354).
 - The existing 0.10.2 startup and cleanup guidance still applies. Historical release records are unchanged.
 
 ## Known limitations
