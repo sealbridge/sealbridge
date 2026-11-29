@@ -214,6 +214,78 @@ it.each([
   expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
 });
 
+it.each(['日本語', '😀'])('preserves split UTF-8 and byte limits: %s', async (text) => {
+  const limit = 1048576;
+  const frame = (value: string) => Buffer.from(JSON.stringify({ type: 'done', value }) + '\n');
+  const run = async (chunks: Buffer[]) => {
+    const child = processFixture();
+    child.kill.mockImplementation(() => {
+      child.exitCode = 0;
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      setImmediate(() => child.emit('close', 0));
+      return true;
+    });
+    vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
+      (args.at(-1) as () => void)();
+      return Object.assign(new EventEmitter(), {
+        exitCode: 0,
+        signalCode: null,
+        unref: vi.fn(),
+      }) as unknown as ReturnType<typeof execFile>;
+    });
+    return runContainerOrSubprocessSandbox({
+      isolationLevel: 'oci_container',
+      runtime: 'docker',
+      timeoutMs: 2000,
+      code: 'return null;',
+      onTool: async () => null,
+      containerSpawn: () => {
+        setImmediate(() => {
+          for (const chunk of chunks) child.stdout.write(chunk);
+        });
+        return child as unknown as ChildProcessWithoutNullStreams;
+      },
+    });
+  };
+  const bytes = frame(text);
+  const start = bytes.indexOf(Buffer.from(text));
+  for (let split = 1; split < Buffer.byteLength(text); split++) {
+    const result = await run([bytes.subarray(0, start + split), bytes.subarray(start + split)]);
+    expect(result.output).toBe(text);
+  }
+  // A realistic large result, with every character potentially split by transport.
+  const large = text.repeat(10000);
+  const largeFrame = frame(large);
+  const chunks = [];
+  for (let offset = 0; offset < largeFrame.length; offset += 1021)
+    chunks.push(largeFrame.subarray(offset, offset + 1021));
+  expect((await run(chunks)).output).toBe(large);
+
+  for (const delta of [-1, 0, 1]) {
+    const length = limit + delta - frame('').length;
+    const value =
+      text.repeat(Math.floor(length / Buffer.byteLength(text))) +
+      'a'.repeat(length % Buffer.byteLength(text));
+    const message = frame(value);
+    expect(message.length).toBe(limit + delta);
+    const result = run([message.subarray(0, 65537), message.subarray(65537)]);
+    if (delta > 0) await expect(result).rejects.toThrow('SANDBOX_MESSAGE_LIMIT');
+    else expect((await result).output).toBe(value);
+  }
+  // The byte exceeding the cap is part of an unfinished multi-byte character.
+  const prefix = Buffer.from('{"type":"done","value":"');
+  const unfinished = Buffer.concat([
+    prefix,
+    Buffer.alloc(limit - prefix.length - 1, 0x61),
+    Buffer.from(text).subarray(0, 2),
+  ]);
+  await expect(run([unfinished.subarray(0, limit), unfinished.subarray(limit)])).rejects.toThrow(
+    'SANDBOX_MESSAGE_LIMIT',
+  );
+});
+
 it('cleans known partial writes before launch without requiring a container command', async () => {
   const local = vi.fn();
   const launch = vi.fn();
