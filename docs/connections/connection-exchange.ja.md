@@ -88,6 +88,17 @@ requester の `sync` は `--relay` 省略時に設定済みの既定 relay（未
 古い招待は保管用の別名と元の保存済み参照で残り、その参照が新しい招待に切り替わることはありません。
 招待の取り込みだけでは接続や仕事への同意を付与しません。
 
+リリース注記：保存済みの期限切れ送信申込の明示取り下げは sealbridge npm パッケージの 0.10.3（CLI 0.10.3 以降）から利用できます。
+送信申込自体が期限切れでも、
+`connections status <相手の所有者DID> --role requester` で保存済みの `requestId` を確認し、
+`connections withdraw <requestId> --role requester` を実行して所有者の確認に答えることで取り下げられます。
+期限切れ申込は `list` に表示されない場合があります。
+新しい招待を受け取って取り込み、その新しい保存済み参照を正確に指定して
+`connections confirm-invite <保存済み参照> --role requester` で改めて同意してください。
+古い記録にエージェント ID がない場合や、同じ相手の所有者がエージェントの鍵を更新した場合にも使えます。
+自動置換時の照合は変わりません。相手の承認後、sync と status で両側が `connected` になったことを確認します。
+取り下げられるのは保存されている申込だけで、存在しない申込を復元する操作ではありません。
+
 `WorkerTrustStore.connectionStatus(peerOwnerDid): ConnectionStatus` は所有者ごとの
 記録を一度読み、ストアに注入した時計で判定します。照会では受信・送信・削除・内容の検査・
 タスクを開く操作・同意の変更をしません。受信した制御通知の適用には別途 sync を実行します。

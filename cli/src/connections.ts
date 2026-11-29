@@ -370,6 +370,25 @@ export async function connectionsCommand(
     }
     return;
   }
+  if (action === 'withdraw') {
+    const peerOwnerDid = store.connectionWithdrawalTarget(ids[0]);
+    if (
+      !(await confirmOwner(
+        JSON.stringify({
+          action,
+          role,
+          localOwnerDid: key.did,
+          peerOwnerDid,
+          effect: 'Changes future admission; accepted tasks continue.',
+        }),
+        options.review,
+      ))
+    )
+      throw new Error('APPROVAL_REJECTED');
+    store.withdrawConnection(peerOwnerDid, ids[0]);
+    output(JSON.stringify({ peerOwnerDid, state: store.connectionState(peerOwnerDid) }));
+    return;
+  }
   const connection = store
     .listConnections()
     .find(
@@ -378,7 +397,7 @@ export async function connectionsCommand(
         ('outgoing' in c && c.outgoing?.requestId === ids[0]),
     );
   const peer = connection?.peerOwnerDid ?? ids[0];
-  if (['reject', 'withdraw', 'disconnect', 'block', 'unblock'].includes(action)) {
+  if (['reject', 'disconnect', 'block', 'unblock'].includes(action)) {
     if (
       !(await confirmOwner(
         JSON.stringify({
@@ -393,7 +412,6 @@ export async function connectionsCommand(
     )
       throw new Error('APPROVAL_REJECTED');
     if (action === 'reject') store.rejectConnection(peer);
-    else if (action === 'withdraw') store.withdrawConnection(peer, ids[0]);
     else store[action as 'disconnect' | 'block' | 'unblock'](peer);
     if (action === 'block' || action === 'reject') review.discardPeer(peer);
     output(JSON.stringify({ peerOwnerDid: peer, state: store.connectionState(peer) }));

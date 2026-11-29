@@ -4,6 +4,10 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Fixed
+
+- Available from 0.10.3: owners can explicitly withdraw a retained expired outgoing connection request, then use a fresh invitation and fresh consent to reconnect, including after the peer changes agent keys. Use `connections status` to find the old request ID when it no longer appears in `list`. (#354)
+
 ### Changed
 
 - Combine sandbox polling into one precompiled VM evaluation and change the former 100 ms initialization/poll/tool-response limit to a default of 1 second, capped by monotonic remaining task time. All evaluations, including the initial task script, use this bound. Worker owners can tighten it with `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS` (integer 1–1000 ms, invalid values rejected before accepting tasks); SDK runners accept `evaluationTimeoutMs`. Synchronous loops can run longer than the former 100 ms guard, while parent timeouts, forced termination, permission checks and output limits remain unchanged. (#344)

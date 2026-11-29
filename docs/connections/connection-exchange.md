@@ -100,6 +100,18 @@ owner DID, agent DID and relay. The expired invitation remains under an archival
 and its original saved reference; that reference never resolves to the new invitation.
 Importing still grants no connection or task consent.
 
+Release note: Explicit withdrawal of a retained expired outgoing request is available from sealbridge npm package 0.10.3 (CLI 0.10.3 and later).
+If the outgoing request itself has expired, use
+`connections status <peer owner DID> --role requester` to obtain its retained
+`requestId`, then explicitly run `connections withdraw <requestId> --role requester`
+and confirm the owner prompt. The expired request may no longer appear in `list`.
+Obtain and import a fresh invitation, then confirm its exact new saved reference
+with `connections confirm-invite <saved reference> --role requester` and give fresh
+owner consent. This also supports recovery when the old record lacks an agent ID
+or the same peer owner has changed agent keys; automatic replacement checks remain
+unchanged. After the peer accepts, sync and check both sides for `connected`.
+Only retained requests can be withdrawn; a missing request is not recreated.
+
 `WorkerTrustStore.connectionStatus(peerOwnerDid): ConnectionStatus` reads one
 owner-local snapshot and the store's injected clock. Neither API polls, sends,
 prunes, inspects content, opens a task, or changes consent. Run sync separately to
