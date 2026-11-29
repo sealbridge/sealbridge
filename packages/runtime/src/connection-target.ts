@@ -6,6 +6,26 @@ import { inspectStoredIdentity } from './key-store.js';
 import { InviteStore } from './invite-store.js';
 import { WorkerTrustStore, workerIntakePath } from './worker-trust-store.js';
 import type { InviteStoreOptions } from './invite-store.js';
+import type { ConnectionStatus } from './connection-records.js';
+
+export class ConnectionNotConnectedError extends Error {
+  constructor(
+    readonly connectionStatus: ConnectionStatus,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+/** Only locally constructed, typed failures may supply state and detailed guidance. */
+export function connectionTargetErrorDetails(error: unknown): Record<string, string> {
+  return error instanceof ConnectionNotConnectedError
+    ? {
+        state: error.connectionStatus.state,
+        status: error.connectionStatus.status,
+        nextStep: error.message.slice('CONNECTION_NOT_CONNECTED: '.length),
+      }
+    : {};
+}
 
 export async function localConnectionKeys(
   options: InviteStoreOptions = {},
@@ -70,7 +90,8 @@ export async function connectionTarget(
       now: options.now,
     });
     const status = store.connectionStatus(connection.peerOwnerDid);
-    throw new Error(
+    throw new ConnectionNotConnectedError(
+      status,
       `CONNECTION_NOT_CONNECTED: state=${status.state}; status=${status.status}. ` +
         (status.status === 'pending_peer'
           ? 'Waiting for the peer. After peer acceptance, run sealbridge connections sync --once --role requester. '

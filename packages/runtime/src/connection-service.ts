@@ -324,6 +324,9 @@ export class ConnectionService {
       this.options.owner,
     );
     const consent = await this.review(invite ? 'confirm-invite' : 'outgoing', request);
+    // Owner review can outlast the fresh invitation; do not retire the old offer in that case.
+    if (input.replaceExpired && input.inviteToken !== undefined)
+      this.invite(input.inviteToken, input.toOwnerDid);
     const offer = this.offer(request, true, peerCard);
     const outbox = this.outbox(
       {

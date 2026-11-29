@@ -66,8 +66,8 @@ status は JSON を返し、保存済み workerRef または相手の所有者 D
 
 `status` は保存済み招待を削除した後も接続名を受け付けます。名前が重複する場合や、接続と
 招待の名前が別の相手を指す場合は明示的に失敗するため、DID または保存済み参照を指定します。
-requester の `sync` は `--relay` 省略時に `https://relay.sealbridge.dev` を使用します。
-別の relay では `--relay` を指定してください。
+requester の `sync` は `--relay` 省略時に設定済みの既定 relay（未設定なら `https://relay.sealbridge.dev`）を使用します。
+別の relay に切り替える場合は `--relay` を指定してください。
 
 招待の期限切れで接続が保留された場合は、同じ相手から新しい招待を受け取り、
 `sealbridge accept --paste` で取り込み、

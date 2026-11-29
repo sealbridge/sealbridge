@@ -2,7 +2,8 @@
 import { cliName } from './distribution.js';
 import { localConnectionKeys, localConnections } from './connection-target.js';
 import { ConnectionAliases } from '@acp/runtime';
-import { DEFAULT_PUBLIC_RELAY } from '@acp/runtime/relay-selection';
+import { selectApplicationRelay } from '@acp/runtime/relay-selection';
+import { readApplicationConfig } from '@acp/runtime/application-config';
 import type { ExpiredConnectionReplacement } from '@acp/runtime';
 import { attachHeldDeliveryStatus } from '@acp/runtime';
 import { createInterface } from 'node:readline/promises';
@@ -404,7 +405,13 @@ export async function connectionsCommand(
       flags.get('--relay') ??
       (connection && 'relayUrl' in connection ? connection.relayUrl : undefined);
   let replaceExpired: ExpiredConnectionReplacement | undefined;
-  if (action === 'sync') relayUrl ??= DEFAULT_PUBLIC_RELAY;
+  if (action === 'sync' && !relayUrl) {
+    const allowPrivateRelay = flags.has('--allow-private-relay');
+    relayUrl = selectApplicationRelay({
+      fallbackCandidates: readApplicationConfig({ ...identityOptions, allowPrivateRelay }).relays,
+      allowPrivateRelay,
+    }).relay as string;
+  }
   if (action === 'confirm-invite') {
     const invites = await InviteStore.open(key, {
       ...identityOptions,

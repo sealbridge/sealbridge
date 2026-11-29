@@ -76,8 +76,8 @@ creating files. DID queries do not read the invite store.
 `status` also accepts connection names after the saved invitation is removed.
 Ambiguous names and names identifying different peers in the connection and invitation
 stores fail explicitly; use a DID or exact saved reference to disambiguate.
-Requester `sync` defaults to `https://relay.sealbridge.dev` when `--relay` is omitted;
-specify `--relay` for a different relay.
+Requester `sync` uses the configured relay default (otherwise `https://relay.sealbridge.dev`)
+when `--relay` is omitted; specify `--relay` to override it.
 
 For a pending connection whose invitation expired, obtain a fresh invitation from the
 same peer, import it with `sealbridge accept --paste`, then run

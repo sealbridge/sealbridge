@@ -371,6 +371,21 @@ it('preserves a block applied while replacement owner confirmation is pending', 
   expect(await f.status()).toMatchObject({ status: 'blocked' });
 });
 
+it('preserves the old offer if the fresh invitation expires during owner confirmation', async () => {
+  const f = await fixture();
+  await f.confirm();
+  f.advance(DAY);
+  f.invites.import(invite(f.peer, card(f.peer), EPOCH + 3 * DAY), f.saved.alias);
+  const path = workerIntakePath(f.owner.did, f.identityOptions);
+  const bytes = readFileSync(path);
+  f.options.review.mockImplementationOnce(async () => {
+    f.advance(2 * DAY);
+    return true;
+  });
+  await expect(f.confirm()).rejects.toThrow('INVITE_EXPIRED');
+  expect(readFileSync(path)).toEqual(bytes);
+});
+
 it('uses the public default for requester sync without a relay argument', async () => {
   const f = await fixture();
   await connectionsCommand(['sync', '--role', 'requester', '--once'], f.options);
@@ -378,6 +393,18 @@ it('uses the public default for requester sync without a relay argument', async 
     'https://relay.sealbridge.dev',
     f.owner,
   );
+  writeFileSync(
+    join(f.root, 'data', 'config.json'),
+    JSON.stringify({ version: 1, relays: [RELAY] }),
+    { mode: 0o600 },
+  );
+  await connectionsCommand(['sync', '--role', 'requester', '--once'], f.options);
+  expect(f.options.transportFactory).toHaveBeenLastCalledWith(RELAY, f.owner);
+  await connectionsCommand(
+    ['sync', '--role', 'requester', '--once', '--relay', 'https://explicit.example'],
+    f.options,
+  );
+  expect(f.options.transportFactory).toHaveBeenLastCalledWith('https://explicit.example', f.owner);
 });
 
 it('explains the pending state and recovery steps without allowing named delegation', async () => {
