@@ -4,14 +4,30 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+## [0.10.3]
+
 ### Fixed
 
 - Available from 0.10.3: owners can explicitly withdraw a retained expired outgoing connection request, then use a fresh invitation and fresh consent to reconnect, including after the peer changes agent keys. Use `connections status` to find the old request ID when it no longer appears in `list`. (#354)
+- Preserve multibyte characters split across OCI output chunks and count the existing 1 MiB limit in actual received bytes. (#349, #345)
+- Recreate an expired outgoing connection request using a fresh invitation for the same peer and fresh owner consent; reuse an expired invitation's explicit alias only for the same peer and relay. Requester `connections sync` uses the configured default relay when `--relay` is omitted. (#350, #348)
+- Re-read intake snapshots after a concurrent atomic replacement within a bounded attempt/time window, distinguishing `INTAKE_STORE_BUSY` from `INTAKE_STORE_INVALID` in English and Japanese guidance. Compare device/inode identities exactly as BigInts, including large Windows file numbers. (#358, #356)
+
+### Added
+
+- Include local connection state and next steps in CLI/MCP `CONNECTION_NOT_CONNECTED` guidance, and resolve connection names with `connections status`, rejecting ambiguous or conflicting names. (#350, #348)
 
 ### Changed
 
 - Combine sandbox polling into one precompiled VM evaluation and change the former 100 ms initialization/poll/tool-response limit to a default of 1 second, capped by monotonic remaining task time. All evaluations, including the initial task script, use this bound. Worker owners can tighten it with `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS` (integer 1–1000 ms, invalid values rejected before accepting tasks); SDK runners accept `evaluationTimeoutMs`. Synchronous loops can run longer than the former 100 ms guard, while parent timeouts, forced termination, permission checks and output limits remain unchanged. (#344)
 - sandbox の状態確認を事前コンパイルした1回の VM 評価に統合し、初期化・状態確認・ツール応答の100ms上限を既定1秒へ変更しました。最初のタスクスクリプトを含む全評価を単調時計によるタスク残り時間でも制限します。所有者は `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS`（1〜1000msの整数、不正値は受付前に拒否）で短縮でき、SDK は `evaluationTimeoutMs` を指定できます。同期ループの停止は従来より遅くなる場合がありますが、親の期限・強制終了・権限検査・出力量制限は維持します。 (#344)
+
+### Known limitations
+
+- Other key/shared-file readers, requester pending state and application settings can still occasionally report invalid/unwritable errors during concurrent updates, including Windows application-setting writes. These errors alone do not establish data corruption. The follow-up is planned after 0.10.3. (#357)
+- 鍵・共通ファイルの読み取り、requester の pending 状態、設定ストアでは、並行更新中にまれに invalid/unwritable エラーが出る制限が残ります。特に Windows の設定書き込みでも発生することがあります。エラーだけでデータ破損を意味するものではなく、対応は 0.10.3 後を予定しています。 (#357)
+- Rootless Podman may not see its image store or start a container depending on the host CLI environment, including isolated HOME/config state. Without `--userns=keep-id`, the guest may be unable to write `/work`; verify image visibility and UID mapping in the launcher's environment.
+- rootless Podman は、分離された HOME・設定領域を含むホスト CLI の環境によってイメージ置き場が見えず、コンテナーを起動できない場合があります。`--userns=keep-id` がない場合は `/work` に書き込めないことがあるため、起動元の環境でイメージの参照可否と UID 対応を確認してください。
 
 ## [0.10.2] - 2026-11-28
 

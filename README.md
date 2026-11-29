@@ -27,7 +27,7 @@ You can also use Sealbridge from Muse or Grok Bot.
 
 ## Install on Muse
 
-Paste `https://github.com/sealbridge/sealbridge` into Muse and say **「これ入れて」** (install this). Muse prepares Node.js and the other tools and installs from source. Version 0.10.2 is prepared for publication: once published, with Node.js 22 or newer, use `npm i -g sealbridge@0.10.2` or `npx sealbridge@0.10.2`. Hosted installers are listed [below](#install-on-your-own-computer).
+Paste `https://github.com/sealbridge/sealbridge` into Muse and say **「これ入れて」** (install this). Muse prepares Node.js and the other tools and installs from source. Version 0.10.3 is prepared for publication: once published, with Node.js 22 or newer, use `npm i -g sealbridge@0.10.3` or `npx sealbridge@0.10.3`. Hosted installers are listed [below](#install-on-your-own-computer).
 
 ### Create an invitation (for example, on Muse)
 
@@ -146,6 +146,10 @@ Downgrade warning: after two or more owners bind the same shared invitation, 0.9
 
 ## Privacy
 
+Known limitation: key/shared-file readers, requester pending state and application settings can still occasionally report invalid/unwritable errors during concurrent updates, including Windows setting writes. These errors alone do not establish data corruption. The follow-up is planned after 0.10.3; see [#357](https://github.com/sealbridge/sealbridge/issues/357).
+
+Rootless Podman may not see its image store or start a container depending on the host CLI environment, including isolated HOME/config state. Without `--userns=keep-id`, the guest may be unable to write `/work`. Verify image visibility and UID mapping in the launcher's environment.
+
 OCI mount paths containing commas are unsupported; use a profile/temp location without commas. Empty directories or CLI/output remnants can remain after fixed inputs are removed. Hard kills, sharing denial, identity failure and unconfirmed I/O can also retain inputs.
 
 Local-executing workers (sandbox, command, Claude and Codex) refuse startup with effective UID zero. CI, containers, WSL and development environments must use a dedicated non-root account with a writable data directory; do not launch these workers with sudo. Standalone local gateway execution is guarded separately; internal task gateways do not block remote OpenAI or board-claim completion. Stdio MCP and local notification commands require the local startup check; remote MCP and URL notifications do not. The official image uses `USER node`. Requester/admin paths and Windows are unaffected. An operator may explicitly set `SEALBRIDGE_ALLOW_ROOT_LOCAL_EXECUTION=1` in the launch environment only; every overridden startup warns locally. This is never persisted or read from peer/task data, does not approve work, and does not disable root OCI ownership handling or its warning. Low-level root OCI cleanup retains output-only ownership adjustment and the local warning.
@@ -174,7 +178,7 @@ Windows PowerShell:
 irm https://sealbridge.dev/install.ps1 | iex
 ```
 
-The installers in this source tree pin 0.10.2; the hosted installers change only after a separate deployment. With Node 22 or newer you can also use `npm i -g sealbridge@0.10.2` or `npx sealbridge@0.10.2`. After install, run `sealbridge doctor`, and optionally `sealbridge demo`. The installers print PATH guidance. To uninstall, run `sh sites/install.sh --uninstall` or `./sites/install.ps1 -Uninstall` from a source checkout; for an npm global install, run `npm uninstall -g sealbridge`.
+The installers in this source tree pin 0.10.3; the hosted installers change only after a separate deployment. With Node 22 or newer you can also use `npm i -g sealbridge@0.10.3` or `npx sealbridge@0.10.3`. After install, run `sealbridge doctor`, and optionally `sealbridge demo`. The installers print PATH guidance. To uninstall, run `sh sites/install.sh --uninstall` or `./sites/install.ps1 -Uninstall` from a source checkout; for an npm global install, run `npm uninstall -g sealbridge`.
 
 ### Run a worker locally
 
