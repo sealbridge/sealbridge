@@ -65,6 +65,17 @@ status は JSON を返し、保存済み workerRef または相手の所有者 D
 保管方式の検証を適用し、不明な参照は `INVITE_NOT_FOUND` です。ローカルの鍵がない場合は
 ファイルを作らず `{"role":"requester","status":"none","state":"none"}` を返します。DID 指定では招待ストアを読みません。
 
+リリース注記：次の機能は sealbridge npm パッケージの 0.10.3（CLI 0.10.3 以降）から利用できます：
+
+- 接続名による `connections status` の照会と、下記の名前の重複・競合時のエラー。
+- requester の `connections sync` で `--relay` を省略した場合の既定 relay の利用。
+- 新しい招待による期限切れの保留中の接続申込の作り直し（保持している招待の期限切れからの復旧を含む）。
+- 同じ相手・relay の期限切れ招待に明示指定した別名の再利用。
+
+この版の要件は上記の追加機能だけに適用します。`accept --paste`、`invites list`、
+`connections confirm-invite`、明示的な `--relay` を指定した requester の
+`connections sync` は 0.10.2 でも利用できます。
+
 `status` は保存済み招待を削除した後も接続名を受け付けます。名前が重複する場合や、接続と
 招待の名前が別の相手を指す場合は明示的に失敗するため、DID または保存済み参照を指定します。
 requester の `sync` は `--relay` 省略時に設定済みの既定 relay（未設定なら `https://relay.sealbridge.dev`）を使用します。
