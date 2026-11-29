@@ -54,9 +54,10 @@ runtime・CLI・MCP は所有者ごとの永続化と検査の口を接続して
 
 ## 接続状態の照会
 
-`connections confirm-invite reviewer --role requester` の後、必要な間隔で
+実行前に同じ requester の鍵で `sealbridge invites list`（または MCP の `acp_list_invites {}`）を呼び、対象の項目の `invites[].alias` で `<invite-alias>` を置き換えます。
+`connections confirm-invite <invite-alias> --role requester` の後、必要な間隔で
 `connections sync --once --role requester --relay https://relay.sealbridge.dev`
-（招待の relay を指定）を実行し、`connections status reviewer --role requester` で照会します。
+（招待の relay を指定）を実行し、`connections status <invite-alias> --role requester` で照会します。
 1回の sync は最大1件の制御封筒を処理するため、必要に応じて繰り返します。常駐プロセスは不要です。
 status は JSON を返し、保存済み workerRef または相手の所有者 DID も指定できます。
 既定の役割は requester です。alias と保存済み参照は相手の所有者を選ぶため、同じ所有者の

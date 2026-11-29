@@ -61,9 +61,10 @@ See [connections admission](admission.md) for the live CLI/MCP, explicit consent
 
 ## Querying connection status
 
-After `connections confirm-invite reviewer --role requester`, periodically run
+Before running, use `sealbridge invites list` (or MCP `acp_list_invites {}`) with the same requester identity and replace `<invite-alias>` with the selected entry's `invites[].alias`.
+After `connections confirm-invite <invite-alias> --role requester`, periodically run
 `connections sync --once --role requester --relay https://relay.sealbridge.dev`
-(use the invitation's relay), then `connections status reviewer --role requester`.
+(use the invitation's relay), then `connections status <invite-alias> --role requester`.
 One sync processes at most one control envelope; repeat as needed. A continuous
 process is not required. The status command returns JSON and also accepts an exact
 saved workerRef or peer owner DID. Its default role is requester. Aliases and saved

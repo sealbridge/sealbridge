@@ -117,7 +117,8 @@ Connection consent and held requests:
 Task approval and connection consent are separate owner decisions. Without explicit
 connection consent, no connection request is attached. The human can confirm a
 saved invite separately, checking the selected role/DID and peer owner DID:
-  sealbridge connections confirm-invite reviewer --role requester
+Before running, use sealbridge invites list (or MCP acp_list_invites {}) with the same requester identity and replace <invite-alias> with the selected entry's invites[].alias.
+  sealbridge connections confirm-invite <invite-alias> --role requester
   sealbridge connections list --role requester
   sealbridge connections sync --role requester --relay https://relay.sealbridge.dev --once
 Connected means limited with no expiry. Every limited task requires inspection and
