@@ -49,7 +49,9 @@ await admission.approve(requests[0].id);
 返したら、同じ役割・鍵で `connections review list` を確認し、一覧の ID を使ってください。
 空なら招待・接続フローで署名付き申し込みを交換します。`accept --paste --alias reviewer`
 で招待を取り込み、所有者が `connections confirm-invite reviewer --role requester` を実行します。
-ワーカーの待受または `connections sync --once --role worker` で交換を受信し、受信側の
+ワーカーの待受または `connections sync --once --role worker --relay https://relay.sealbridge.dev` で交換を受信します。
+`--relay` には、そのワーカーが `invite create --relay` に指定したものと同じ relay を指定してください。
+上記 URL は既定の relay を使う場合の例です。受信側の
 `connections review list --role worker` を確認してください。接続審査の対象は接続情報だけで、
 タスクを検査・開封しません。接続同意後は新しいタスクを明示的に送信し、対話式 CLI
 ワーカーで内容を確認して実行を承認します。招待で接続済みでも未承認の署名付き申し込みは
