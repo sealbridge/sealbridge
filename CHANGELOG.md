@@ -8,6 +8,11 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 - Available from 0.10.3: owners can explicitly withdraw a retained expired outgoing connection request, then use a fresh invitation and fresh consent to reconnect, including after the peer changes agent keys. Use `connections status` to find the old request ID when it no longer appears in `list`. (#354)
 
+### Changed
+
+- Combine sandbox polling into one precompiled VM evaluation and change the former 100 ms initialization/poll/tool-response limit to a default of 1 second, capped by monotonic remaining task time. All evaluations, including the initial task script, use this bound. Worker owners can tighten it with `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS` (integer 1–1000 ms, invalid values rejected before accepting tasks); SDK runners accept `evaluationTimeoutMs`. Synchronous loops can run longer than the former 100 ms guard, while parent timeouts, forced termination, permission checks and output limits remain unchanged. (#344)
+- sandbox の状態確認を事前コンパイルした1回の VM 評価に統合し、初期化・状態確認・ツール応答の100ms上限を既定1秒へ変更しました。最初のタスクスクリプトを含む全評価を単調時計によるタスク残り時間でも制限します。所有者は `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS`（1〜1000msの整数、不正値は受付前に拒否）で短縮でき、SDK は `evaluationTimeoutMs` を指定できます。同期ループの停止は従来より遅くなる場合がありますが、親の期限・強制終了・権限検査・出力量制限は維持します。 (#344)
+
 ## [0.10.2] - 2026-11-28
 
 **Upgrade action for CI, root containers, WSL and Claude/Codex development users:** locally executing workers refuse startup with effective UID zero. Run them as a dedicated non-root user with a writable data directory; do not use sudo. Standalone local gateway execution is guarded separately; internal task gateways do not block remote OpenAI or board-claim completion. Stdio MCP and local notification commands require the local startup check; remote MCP and URL notifications do not. The official image already uses `USER node`. Requester and administration commands, and Windows, are unaffected. An operator may explicitly set `SEALBRIDGE_ALLOW_ROOT_LOCAL_EXECUTION=1` in the launch environment only; every overridden startup warns locally. This is never persisted or read from peer/task data, does not approve work, and does not disable root OCI ownership handling or its warning.

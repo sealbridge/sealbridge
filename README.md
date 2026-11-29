@@ -41,6 +41,8 @@ sealbridge worker start --adapter sandbox --allow-local-pc --name Muse
 
 Share the printed invitation link and keep the process running. This example explicitly allows invited tasks and uses a sandbox adapter that echoes JSON; it declares read-only access. With default passkey approval, a folder `write` auto-accept rule is downgraded to sandbox read-only; write tasks still require owner approval unless a stronger local-PC/write path is explicitly allowed. For real work, configure your AI adapter and owner acceptance rule. `--allow-local-pc` explicitly permits local execution with access to that environment.
 
+The sandbox now reads its queue and completion state in one precompiled VM evaluation. Its former 100 ms polling, initialization and tool-response limit is now **1 second** by default; each evaluation (including the initial task script) is limited to the shorter of that limit and the remaining task time, measured with a monotonic clock. The worker owner can set `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS` in the worker's launch environment to an integer from **1 to 1000 ms** to tighten the limit. Zero, negative, fractional, nonnumeric and larger values are rejected at worker construction, before tasks are accepted; changes require restarting the worker. Task input cannot configure it. A synchronous loop may therefore run longer than the former 100 ms limit, but cannot extend the task deadline. The parent timeout, forced termination, permission checks and output limits remain in place. SDK callers can pass `evaluationTimeoutMs` to the sandbox runner with the same range.
+
 ### Receive the invitation
 
 Muse can import the link as an argument. Choose a name used only on your side:
