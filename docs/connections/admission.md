@@ -216,7 +216,10 @@ not a reviewable signed connection offer. If `connections review approve` return
 use a listed ID. If the list is empty, exchange a signed offer through the
 invitation/connect flow: import an invite with `accept --paste --alias reviewer`,
 then have the owner run `connections confirm-invite reviewer --role requester`.
-Receive the exchange with the worker listener or `connections sync --once --role worker`, then
+Receive the exchange with the worker listener or
+`connections sync --once --role worker --relay https://relay.sealbridge.dev`.
+Use the same relay the worker used for `invite create --relay`; the URL above is
+an example for the default relay. Then
 check `connections review list --role worker` on the receiving side.
 Connection review only covers connection metadata; it does not inspect or open
 tasks. After connection consent, explicitly submit a fresh task to the interactive
