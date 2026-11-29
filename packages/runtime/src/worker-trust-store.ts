@@ -119,6 +119,12 @@ export interface WorkerIntakeStore {
   pendingTask(did: string, taskId: string, proposalDigest: string): boolean;
 }
 const ceiling = 1024 * 1024;
+// A replacement is contention, not evidence of corrupt signed contents.
+class IntakeSnapshotChangedError extends Error {
+  constructor() {
+    super('INTAKE_STORE_BUSY');
+  }
+}
 export const PENDING_MESSAGE =
   'Task inspection and live worker owner approval are required separately from connection consent. No task was accepted. Review with tasks list/show; check connections review list for connection consent. Explicitly submit a fresh task after review. Do not retry automatically.';
 export function workerIntakePath(ownerDid: string, options: LocalIdentityOptions = {}): string {
@@ -156,6 +162,18 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
     this.state = { version: 1, workerOwnerDid: owner.did, requests: [], grants: [], denials: [] };
   }
   private read(): TrustState {
+    let until: number | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return this.readOnce(attempt === 0);
+      } catch (error) {
+        if (!(error instanceof IntakeSnapshotChangedError)) throw error;
+        until ??= performance.now() + 50;
+        if (attempt >= 3 || performance.now() >= until) throw error;
+      }
+    }
+  }
+  private readOnce(allowMissing: boolean): TrustState {
     if (!this.options.path) return structuredClone(this.state);
     const path = this.options.path,
       io = this.io;
@@ -174,18 +192,21 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
         }
       }
       checkPath(path, io, this.platform);
-      const before = io.lstatSync(path);
+      const before = io.lstatSync(path, { bigint: true });
       observed = true;
       checkStat(before);
-      if (before.size > ceiling) throw new Error();
+      if (before.size > BigInt(ceiling)) throw new Error();
       fd = io.openSync(
         path,
         fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
       );
-      const stat = io.fstatSync(fd);
+      const stat = io.fstatSync(fd, { bigint: true });
       checkStat(stat);
-      if (stat.ino !== before.ino || stat.dev !== before.dev || stat.size > ceiling)
-        throw new Error();
+      if (stat.size > BigInt(ceiling)) throw new Error();
+      // Only read the file whose type/ownership we inspected; a rename must
+      // restart all checks, never waive the inode/device comparison.
+      if (stat.ino !== before.ino || stat.dev !== before.dev)
+        throw new IntakeSnapshotChangedError();
       const bytes = Buffer.alloc(ceiling + 1);
       let size = 0;
       while (size < bytes.length) {
@@ -230,7 +251,8 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
         throw new Error();
       return s;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && !observed)
+      if (e instanceof IntakeSnapshotChangedError) throw e;
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && !observed && allowMissing)
         return {
           version: 1,
           workerOwnerDid: this.owner.did,

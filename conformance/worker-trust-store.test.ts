@@ -3,6 +3,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { generateKeyPair, digest } from '../packages/core/src/index.js';
 import {
   WorkerTrustStore,
@@ -11,11 +12,13 @@ import {
   resolveOrCreateIdentity,
 } from '../packages/runtime/src/index.js';
 import { requestsCommand } from '../cli/src/requests.js';
+import { formatCliError } from '../cli/src/error-messages.js';
 let root: string;
 const now = Date.parse('2026-11-01T00:00:00Z');
 beforeEach(() => {
   root = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), 'sealbridge-trust-'));
   vi.stubEnv('SEALBRIDGE_DATA_DIR', root);
+  for (const name of ['TEMP', 'TMP', 'TMPDIR', 'HOME']) vi.stubEnv(name, root);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -223,6 +226,154 @@ it('prevents concurrent owner updates from losing an earlier decision', () => {
   competing.decide(id, 'deny');
   expect(f.store.level(f.peer.did)).toBe('denied');
 });
+it('re-reads a normal atomic owner update between lstat and open without losing the decision', () => {
+  const f = fixture();
+  f.store.enqueue(f.manifest, {});
+  const id = f.store.list()[0].id;
+  let opens = 0;
+  const closed: number[] = [];
+  const reader = new WorkerTrustStore(f.owner, {
+    ...f.options,
+    fs: {
+      ...fs,
+      openSync: ((...args: Parameters<typeof fs.openSync>) => {
+        if (args[0] === f.path && ++opens === 1) f.store.decide(id, 'deny');
+        return fs.openSync(...args);
+      }) as typeof fs.openSync,
+      closeSync: (fd) => {
+        closed.push(fd);
+        fs.closeSync(fd);
+      },
+    },
+  });
+  expect(reader.level(f.peer.did)).toBe('denied');
+  expect(opens).toBe(2);
+  expect(closed.length).toBeGreaterThanOrEqual(2);
+  expect(fs.existsSync(f.path + '.lock')).toBe(false);
+});
+it.each(['attempts', 'deadline'] as const)(
+  'bounds replacement contention by %s and fails closed',
+  (bound) => {
+    const f = fixture();
+    f.store.enqueue(f.manifest, {});
+    const id = f.store.list()[0].id;
+    let opens = 0;
+    if (bound === 'deadline')
+      vi.spyOn(performance, 'now')
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(0)
+        .mockReturnValue(51);
+    else vi.spyOn(performance, 'now').mockReturnValue(0);
+    const reader = new WorkerTrustStore(f.owner, {
+      ...f.options,
+      fs: {
+        ...fs,
+        openSync: ((...args: Parameters<typeof fs.openSync>) => {
+          if (args[0] === f.path) {
+            opens++;
+            f.store.decide(id, 'deny');
+          }
+          return fs.openSync(...args);
+        }) as typeof fs.openSync,
+      },
+    });
+    expect(() => reader.level(f.peer.did)).toThrow('INTAKE_STORE_BUSY');
+    expect(opens).toBe(bound === 'attempts' ? 4 : 2);
+  },
+);
+it.each(['corrupt', 'missing'] as const)(
+  'does not turn %s data after replacement into trusted or empty state',
+  (kind) => {
+    const f = fixture();
+    f.store.enqueue(f.manifest, {});
+    const id = f.store.list()[0].id;
+    let opens = 0;
+    let replaced = false;
+    const reader = new WorkerTrustStore(f.owner, {
+      ...f.options,
+      fs: {
+        ...fs,
+        openSync: ((...args: Parameters<typeof fs.openSync>) => {
+          if (args[0] === f.path && ++opens === 1) {
+            f.store.decide(id, 'deny');
+            replaced = true;
+          }
+          return fs.openSync(...args);
+        }) as typeof fs.openSync,
+        closeSync: (fd) => {
+          fs.closeSync(fd);
+          if (replaced) {
+            replaced = false;
+            if (kind === 'missing') fs.unlinkSync(f.path);
+            else fs.writeFileSync(f.path, '{}');
+          }
+        },
+      },
+    });
+    expect(() => reader.level(f.peer.did)).toThrow('INTAKE_STORE_INVALID');
+    expect(opens).toBe(kind === 'missing' ? 1 : 2);
+  },
+);
+it('explains contention separately from invalid intake data in English and Japanese', () => {
+  const busy = formatCliError(new Error('INTAKE_STORE_BUSY'));
+  const invalid = formatCliError(new Error('INTAKE_STORE_INVALID'));
+  expect(busy).toContain('finishes replacing or updating');
+  expect(busy).toContain('競合');
+  expect(invalid).toContain('could not be validated');
+  expect(invalid).toContain('検証できません');
+  expect(invalid).not.toContain('Try the operation again');
+});
+it.each(['ino', 'dev'] as const)(
+  'never reads bytes from a descriptor with a mismatching %s',
+  (field) => {
+    const f = fixture();
+    f.store.enqueue(f.manifest, {});
+    let targetFd: number | undefined;
+    let closes = 0;
+    const read = vi.fn(fs.readSync);
+    const inspected = 2n ** 53n + 4n;
+    const opened = inspected + 1n;
+    expect(inspected).toBeGreaterThan(2n ** 53n);
+    expect(Number(inspected)).toBe(Number(opened));
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const reader = new WorkerTrustStore(f.owner, {
+      ...f.options,
+      fs: {
+        ...fs,
+        lstatSync: ((path: fs.PathLike, options?: fs.StatOptions) => {
+          const stat = options?.bigint ? fs.lstatSync(path, { bigint: true }) : fs.lstatSync(path);
+          if (path === f.path)
+            if (typeof stat.ino === 'bigint') (stat as fs.BigIntStats)[field] = inspected;
+            else (stat as fs.Stats)[field] = Number(inspected);
+          return stat;
+        }) as typeof fs.lstatSync,
+        openSync: ((...args: Parameters<typeof fs.openSync>) => {
+          const fd = fs.openSync(...args);
+          if (args[0] === f.path) targetFd = fd;
+          return fd;
+        }) as typeof fs.openSync,
+        fstatSync: ((fd: number, options?: fs.StatOptions) => {
+          const stat = options?.bigint ? fs.fstatSync(fd, { bigint: true }) : fs.fstatSync(fd);
+          if (fd === targetFd)
+            if (typeof stat.ino === 'bigint') (stat as fs.BigIntStats)[field] = opened;
+            else (stat as fs.Stats)[field] = Number(opened);
+          return stat;
+        }) as typeof fs.fstatSync,
+        readSync: read as typeof fs.readSync,
+        closeSync: (fd) => {
+          if (fd === targetFd) {
+            closes++;
+            targetFd = undefined;
+          }
+          fs.closeSync(fd);
+        },
+      },
+    });
+    expect(() => reader.list()).toThrow('INTAKE_STORE_BUSY');
+    expect(read).not.toHaveBeenCalled();
+    expect(closes).toBe(4);
+  },
+);
 it('does not recreate keys during empty queue inspection and refuses unattended decisions', async () => {
   const identityOptions = { env: { SEALBRIDGE_DATA_DIR: root }, home: root };
   await requestsCommand(['list'], { identityOptions, output: () => {} });
