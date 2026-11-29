@@ -343,7 +343,9 @@ it.each(['ino', 'dev'] as const)(
         }) as typeof fs.openSync,
         fstatSync: ((fd: number) => {
           const stat = fs.fstatSync(fd);
-          if (fd === targetFd) stat[field]++;
+          // NTFS inode numbers can exceed Number.MAX_SAFE_INTEGER, where +1
+          // may round back to the same number. Force a representable mismatch.
+          if (fd === targetFd) stat[field] = stat[field] === 0 ? 1 : 0;
           return stat;
         }) as typeof fs.fstatSync,
         readSync: read as typeof fs.readSync,
