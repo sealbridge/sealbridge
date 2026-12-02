@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -17,7 +17,8 @@ import {
 
 // Local JSONL transport exercise only: it does not attest an OCI runtime or OS boundary.
 async function runJsonl(code: string, timeoutMs = 2000): Promise<unknown> {
-  const dir = await mkdtemp(join(tmpdir(), 'runner-state-'));
+  // Node resolves the entry script to its real path; task.json must use the same root.
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'runner-state-')));
   try {
     await writeFile(join(dir, 'runner.cjs'), createSandboxWrapper('jsonl'));
     await writeFile(
