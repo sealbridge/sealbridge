@@ -143,7 +143,9 @@ export class ProtocolPeerStore {
         peers.add(key);
       }
       return state;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+        throw new Error('PROTOCOL_STORE_BUSY');
       throw new Error('PROTOCOL_STORE_INVALID');
     }
   }

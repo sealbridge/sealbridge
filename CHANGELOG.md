@@ -4,6 +4,10 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Fixed
+
+- Bound retries for concurrent private-file reads and Windows application-setting publication, preserving distinct busy, invalid and permission-error outcomes. (#357)
+
 ## [0.10.3] - 2026-12-02
 
 ### Fixed
