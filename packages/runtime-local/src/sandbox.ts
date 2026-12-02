@@ -60,6 +60,12 @@ export class SandboxAgentAdapter implements AgentAdapter {
       input: context.input,
       isolationLevel: policy.isolationLevel,
       timeoutMs: context.manifest.budget.maxWallClockSeconds * 1000,
+      allowedTools: context.manifest.permissions.grantedCapabilities.flatMap(
+        (grant) => grant.allowedTools,
+      ),
+      maxToolInvocations: context.manifest.budget.maxToolInvocations,
+      maxInputTokens: context.manifest.budget.maxInputTokens,
+      maxOutputTokens: context.manifest.budget.maxOutputTokens,
       evaluationTimeoutMs: this.evaluationTimeoutMs,
       signal: context.signal,
       onTool: (name, args) => context.callTool(name, args as Json),

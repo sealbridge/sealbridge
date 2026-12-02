@@ -145,6 +145,12 @@ export class OwnerGateway {
       code,
       input,
       timeoutMs: this.quota.budget.maxWallClockSeconds * 1000,
+      allowedTools: this.contract.manifest.permissions.grantedCapabilities.flatMap(
+        (grant) => grant.allowedTools,
+      ),
+      maxToolInvocations: this.quota.budget.maxToolInvocations,
+      maxInputTokens: this.quota.budget.maxInputTokens,
+      maxOutputTokens: this.quota.budget.maxOutputTokens,
       signal: this.quota.controller.signal,
       onTool: (name, args) => proxy.callTool(name, args),
       onUsage: (i, o) => this.quota.record(i, o),

@@ -15,6 +15,7 @@ import {
   resolveSandboxEvaluationTimeoutMs,
 } from './index.js';
 import type { SandboxOptions } from './index.js';
+import { createSandboxMessagePolicy, parseBoundaryText } from './message-policy.js';
 import { OCI_CONTAINER_BOUNDARY, subprocessSandboxBoundary } from './permission.js';
 import type { SandboxBoundaryMetadata } from './permission.js';
 export type DockerRuntime = 'docker' | 'podman';
@@ -246,6 +247,7 @@ export function containerArguments(
 export async function runContainerOrSubprocessSandbox(
   options: HybridSandboxOptions,
 ): Promise<SandboxResult> {
+  const validateMessage = createSandboxMessagePolicy(options, options.onUsage);
   const evaluationTimeoutMs = resolveSandboxEvaluationTimeoutMs(options.evaluationTimeoutMs);
   if (
     !Number.isSafeInteger(options.timeoutMs) ||
@@ -320,10 +322,10 @@ export async function runContainerOrSubprocessSandbox(
       // A result or a kill request does not release the process/stdio handles.
       // Register before any completion path (including an already-aborted signal).
       owned = ownProcess(child);
-      let done = false,
-        calls = 0;
+      let done = false;
       let buffer: Buffer = Buffer.alloc(0);
       let serial = Promise.resolve();
+      let pendingBytes = 0;
       const finish = (error?: Error, value?: Json) => {
         if (done) return;
         done = true;
@@ -343,29 +345,30 @@ export async function runContainerOrSubprocessSandbox(
         let index;
         while ((index = buffer.indexOf(0x0a)) >= 0) {
           const line = buffer.subarray(0, index).toString('utf8');
+          const size = index + 1;
           buffer = buffer.subarray(index + 1);
+          pendingBytes += size;
+          if (pendingBytes > 1048576) return finish(new Error('SANDBOX_MESSAGE_LIMIT'));
           serial = serial
             .then(async () => {
               if (done) return;
-              const m = JSON.parse(line) as {
-                type: string;
-                value?: Json;
-                error?: string;
-                id: number;
-                name: string;
-                args: Record<string, unknown>;
-              };
+              const m = validateMessage(parseBoundaryText(line));
               if (m.type === 'done')
                 return finish(m.error ? new Error(m.error) : undefined, m.value);
-              if (m.type !== 'tool' || ++calls > 10000) throw new Error('SANDBOX_PROTOCOL');
               let value: unknown = null;
               if (m.name === '$usage') {
                 if (!options.onUsage) throw new Error('USAGE_ADAPTER_REQUIRED');
-                options.onUsage(m.args.inputTokens as number, m.args.outputTokens as number);
+                // The message validator already accounted this validated delta.
               } else value = await options.onTool(m.name, m.args);
-              if (!done) child.stdin.write(JSON.stringify({ id: m.id, value }) + '\n');
+              const response = JSON.stringify({ id: m.id, value });
+              if (Buffer.byteLength(response, 'utf8') > 1048576)
+                throw new Error('SANDBOX_MESSAGE_LIMIT');
+              if (!done) child.stdin.write(response + '\n');
             })
-            .catch((e) => finish(e instanceof Error ? e : new Error(String(e))));
+            .catch((e) => finish(e instanceof Error ? e : new Error('SANDBOX_PROTOCOL')))
+            .finally(() => {
+              pendingBytes -= size;
+            });
         }
       };
       const onError = (e: Error) => finish(e);

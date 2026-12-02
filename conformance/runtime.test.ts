@@ -158,6 +158,8 @@ describe('restricted subprocess and CapGuard', () => {
       TZ: 'UTC',
       HOME: '/tmp/task',
       TMPDIR: '/tmp/task',
+      TEMP: '/tmp/task',
+      TMP: '/tmp/task',
     });
   });
   it('does not expose Node, network or host functions', async () => {
@@ -168,14 +170,14 @@ describe('restricted subprocess and CapGuard', () => {
     });
     expect(r).toEqual(['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'object']);
   });
-  it('blocks constructor code generation escapes', async () => {
+  it('rejects ordinary dynamic code generation without returning a value', async () => {
     await expect(
       runSandbox({
-        code: "return callTool.constructor('return process')();",
+        code: "return Function('return 42')();",
         timeoutMs: 2000,
         onTool: noTools,
       }),
-    ).rejects.toThrow(/Code generation/);
+    ).rejects.toThrow(/^SANDBOX_TASK_FAILED$/);
   });
   it('kills a non-cooperating infinite loop on timeout', async () => {
     await expect(

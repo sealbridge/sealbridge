@@ -8,6 +8,8 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ### Fixed
 
+- Harden the default sandbox runner: isolate its internal state from task code, restrict what crosses the VM boundary, normalize failure messages, and validate every sandbox message and per-task tool and usage limit in the parent before dispatch.
+- Clarify the default task API and the distinction between subprocess restrictions and OCI network isolation. These runner changes do not add OS network isolation to the default subprocess.
 - Available from 0.10.3: owners can explicitly withdraw a retained expired outgoing connection request, then use a fresh invitation and fresh consent to reconnect, including after the peer changes agent keys. Use `connections status` to find the old request ID when it no longer appears in `list`. (#354)
 - Preserve multibyte characters split across OCI output chunks and count the existing 1 MiB limit in actual received bytes. (#349, #345)
 - Recreate an expired outgoing connection request using a fresh invitation for the same peer and fresh owner consent; reuse an expired invitation's explicit alias only for the same peer and relay. Requester `connections sync` uses the configured default relay when `--relay` is omitted. (#350, #348)

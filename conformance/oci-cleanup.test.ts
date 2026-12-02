@@ -168,8 +168,9 @@ it.each([
               ? 'invalid\n'
               : JSON.stringify({
                   type: 'done',
-                  value: scenario === 'ASCII result over limit' ? 'a'.repeat(1048577) : 7,
-                  ...(scenario === 'task error' ? { error: 'TASK_FAILED' } : {}),
+                  ...(scenario === 'task error'
+                    ? { error: 'private task diagnostic' }
+                    : { value: scenario === 'ASCII result over limit' ? 'a'.repeat(1048577) : 7 }),
                 }) + '\n',
           );
       });
@@ -182,7 +183,8 @@ it.each([
   if (scenario === 'success') expect(result).toHaveProperty('value.output', 7);
   else {
     const messages: Record<string, string> = {
-      'task error': 'TASK_FAILED',
+      'task error': 'SANDBOX_TASK_FAILED',
+      'protocol error': 'SANDBOX_BOUNDARY',
       'ASCII result over limit': 'SANDBOX_MESSAGE_LIMIT',
       'tool error': 'TOOL_FAILED',
       abort: 'SANDBOX_HALTED',
@@ -192,9 +194,14 @@ it.each([
       'early close': 'CONTAINER_EXIT: 1',
     };
     expect(result).toHaveProperty('error');
-    if (scenario !== 'protocol error')
-      expect(result).toHaveProperty('error.message', messages[scenario]);
-    else expect(result).toHaveProperty('error.name', 'SyntaxError');
+    expect(result).not.toHaveProperty('value');
+    expect(result).toHaveProperty('error.message', messages[scenario]);
+    if (scenario === 'task error' || scenario === 'protocol error') {
+      expect(result).toHaveProperty('error.name', 'Error');
+      if (!('error' in result)) throw new Error('Expected rejected task');
+      expect(String(result.error)).not.toContain('private task diagnostic');
+      expect(String(result.error)).not.toContain('invalid');
+    }
   }
   if (scenario === 'spawn error') {
     expect(execFile).not.toHaveBeenCalled();
