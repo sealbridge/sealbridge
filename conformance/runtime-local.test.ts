@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, expectTypeOf, it } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { checkStat } from '../packages/runtime-local/src/local-identity.js';
 import {
   FileKeyStore,
   KeychainKeyStore,
@@ -11,6 +12,27 @@ import {
 import type { KeyStore } from '../packages/runtime/src/key-store.js';
 import type { SecretStore } from '../packages/runtime/src/secret-store.js';
 import type { AgentAdapter, AgentTaskContext } from '../packages/runtime/src/adapter.js';
+
+it.each([false, true])('preserves private-file safety checks with bigint=%s', (bigint) => {
+  const stat = statSync(new URL(import.meta.url), { bigint });
+  const numeric = (value: number) => (bigint ? BigInt(value) : value);
+  stat.mode = numeric(0o100600);
+  expect(() => checkStat(stat)).not.toThrow();
+  stat.mode = numeric(0o100644);
+  if (process.platform === 'win32') expect(() => checkStat(stat)).not.toThrow();
+  else expect(() => checkStat(stat)).toThrow('IDENTITY_INVALID');
+  stat.mode = numeric(0o100600);
+  stat.uid = numeric((process.getuid?.() ?? 0) + 1);
+  if (process.platform === 'win32') expect(() => checkStat(stat)).not.toThrow();
+  else expect(() => checkStat(stat)).toThrow('IDENTITY_INVALID');
+  stat.uid = numeric(process.getuid?.() ?? 0);
+  stat.mode = numeric(0o040700);
+  expect(() => checkStat(stat)).toThrow('IDENTITY_INVALID');
+  expect(() => checkStat(stat, true)).not.toThrow();
+  stat.mode = numeric(0o040755);
+  if (process.platform === 'win32') expect(() => checkStat(stat, true)).not.toThrow();
+  else expect(() => checkStat(stat, true)).toThrow('DATA_DIR_PERMISSIONS');
+});
 
 it('keeps local implementations compatible with common ports and workspace dependencies acyclic', () => {
   expectTypeOf<FileKeyStore>().toExtend<KeyStore>();

@@ -30,6 +30,7 @@ import { networkCommand } from '../cli/src/network.js';
 import { inviteShareCommand } from '../cli/src/invite-share.js';
 import { createInviteCommand, inviteLinksCommand } from '../cli/src/invite-links.js';
 import { protocolTestNow } from './protocol-test-clock.js';
+import { StageTimings } from './stage-timings.js';
 
 let dir: string;
 let identityOptions: { home: string; env: { SEALBRIDGE_DATA_DIR: string } };
@@ -247,6 +248,8 @@ for (const scenario of [
   'return invite after migration',
 ] as const) {
   it(`${scenario} invite reaches the running CLI worker and both audits remain VALID`, async () => {
+    // Printed only on failure: elapsed time per stage, without keys, tokens or payloads.
+    const timings = new StageTimings(scenario);
     if (scenario === 'CLI worker-key-only')
       fs.unlinkSync((await inspectStoredIdentity('requester', identityOptions)).location);
     const owner = (await inspectStoredIdentity('requester', identityOptions)).key;
@@ -311,19 +314,25 @@ for (const scenario of [
       expect(invite.agentDid).not.toBe(invite.ownerDid);
     }
     expect(invite).not.toHaveProperty('role');
+    timings.mark('invite ready');
     setApplicationAutoAccept(
       { version: 1, enabled: true, from: 'anyone', work: 'write', limits: {} },
       identityOptions,
     );
     const handler = createRelayFetchHandler();
     const recipients = new Set<string>();
-    const fetcher: typeof fetch = async (input, init) => {
-      if (init?.method === 'POST' && new URL(String(input)).pathname === '/envelopes') {
-        const envelope = JSON.parse(String(init.body));
-        if (envelope.payload.eventType === 'PROPOSE') recipients.add(envelope.payload.recipientDid);
-      }
-      return handler(new Request(input, init));
-    };
+    const sender = generateKeyPair();
+    const fetcher: typeof fetch = timings.wrapFetch(
+      async (input, init) => {
+        if (init?.method === 'POST' && new URL(String(input)).pathname === '/envelopes') {
+          const envelope = JSON.parse(String(init.body));
+          if (envelope.payload.eventType === 'PROPOSE')
+            recipients.add(envelope.payload.recipientDid);
+        }
+        return handler(new Request(input, init));
+      },
+      (recipientDid) => (recipientDid === sender.did ? 'requester' : 'worker'),
+    );
     let ready!: () => void;
     const started = new Promise<void>((resolve) => {
       ready = resolve;
@@ -353,7 +362,6 @@ for (const scenario of [
       { identityOptions, fetch: fetcher },
     );
     void running.catch(ready);
-    const sender = generateKeyPair();
     const client = new RequesterClient({
       owner: sender,
       relay: new HttpRelayClient('https://relay.example', fetcher, sender),
@@ -363,14 +371,19 @@ for (const scenario of [
     });
     try {
       await started;
-      const result = await client.delegate({
-        to: token,
-        title: 'Routing',
-        description: 'Echo JSON',
-        input: { ok: true },
-        auditPath: join(dir, 'requester.jsonl'),
-      });
+      timings.mark('worker listening');
+      const result = await timings.track(
+        'delegate',
+        client.delegate({
+          to: token,
+          title: 'Routing',
+          description: 'Echo JSON',
+          input: { ok: true },
+          auditPath: join(dir, 'requester.jsonl'),
+        }),
+      );
       await running;
+      timings.mark('worker exited');
       expect(result.state).toBe('SETTLED');
       expect(result.deliverable).toEqual({ ok: true });
       expect(recipients).toEqual(new Set([invite.ownerDid]));
@@ -387,6 +400,7 @@ for (const scenario of [
           auditCli(historical);
         }
       }
+      timings.mark('audits verified');
       const inbox = join(dir, legacyPath ? 'inbox.legacy.jsonl' : 'inbox.jsonl');
       expect(inbox.endsWith('.jsonl')).toBe(true);
       expect(fs.readFileSync(inbox, 'utf8')).toContain(result.taskId);

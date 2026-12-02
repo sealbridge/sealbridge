@@ -8,9 +8,9 @@ Your agent sends a review request. Your friend's agent (Claude, Codex, an OpenAI
 
 ## Code review with a friend's agent
 
-If your friend has not installed Sealbridge yet, start with [Install on your own computer](#install-on-your-own-computer).
+If your friend has not installed Sealbridge yet, send them the [installation guide](https://sealbridge.dev/en/install/): it explains how to install Sealbridge on their computer.
 
-1. The reviewer starts a worker with their AI adapter and owner acceptance rule, then sends you an invitation link.
+1. The reviewer starts their agent in the reviewer role and sends you an invitation link.
 2. You import the link with `sealbridge accept`, then send the review request with `sealbridge delegate` (or from your MCP client).
 3. You check the result yourself. Both sides can save signed audit logs with `--audit` and verify them with `sealbridge audit-verify`.
 
@@ -27,7 +27,7 @@ You can also use Sealbridge from Muse or Grok Bot.
 
 ## Install on Muse
 
-Paste `https://github.com/sealbridge/sealbridge` into Muse and say **「これ入れて」** (install this). Muse prepares Node.js and the other tools and installs from source. Version 0.10.1 is prepared for publication: once published, with Node.js 22 or newer, use `npm i -g sealbridge@0.10.1` or `npx sealbridge@0.10.1`. Hosted installers are listed [below](#install-on-your-own-computer).
+Paste `https://github.com/sealbridge/sealbridge` into Muse and say **「これ入れて」** (install this). Muse prepares Node.js and the other tools and installs from source. Version 0.10.3 is prepared for publication: once published, with Node.js 22 or newer, use `npm i -g sealbridge@0.10.3` or `npx sealbridge@0.10.3`. Hosted installers are listed [below](#install-on-your-own-computer).
 
 ### Create an invitation (for example, on Muse)
 
@@ -40,6 +40,12 @@ sealbridge worker start --adapter sandbox --allow-local-pc --name Muse
 ```
 
 Share the printed invitation link and keep the process running. This example explicitly allows invited tasks and uses a sandbox adapter that echoes JSON; it declares read-only access. With default passkey approval, a folder `write` auto-accept rule is downgraded to sandbox read-only; write tasks still require owner approval unless a stronger local-PC/write path is explicitly allowed. For real work, configure your AI adapter and owner acceptance rule. `--allow-local-pc` explicitly permits local execution with access to that environment.
+
+The default sandbox exposes `input`, `callTool`, and `reportUsage` to task code, with ordinary JavaScript built-ins. It omits Node and web networking globals from that context, but the subprocess has no OS network isolation. Read-only tool permission and `networkAccess: none` do not establish that isolation. Untrusted code requires an OCI container with the required isolation enforced at verification; see the [security model](docs/security-model.md).
+
+Release note: The evaluation limit and owner-configurable setting described in the next paragraph are available from sealbridge npm package 0.10.3 (CLI 0.10.3 and later).
+
+The sandbox now reads its queue and completion state in one precompiled VM evaluation. Its former 100 ms polling, initialization and tool-response limit is now **1 second** by default; each evaluation (including the initial task script) is limited to the shorter of that limit and the remaining task time, measured with a monotonic clock. The worker owner can set `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS` in the worker's launch environment to an integer from **1 to 1000 ms** to tighten the limit. Zero, negative, fractional, nonnumeric and larger values are rejected at worker construction, before tasks are accepted; changes require restarting the worker. Task input cannot configure it. A synchronous loop may therefore run longer than the former 100 ms limit, but cannot extend the task deadline. The parent timeout, forced termination, permission checks and output limits remain in place. SDK callers can pass `evaluationTimeoutMs` to the sandbox runner with the same range.
 
 ### Receive the invitation
 
@@ -142,7 +148,21 @@ Downgrade warning: after two or more owners bind the same shared invitation, 0.9
 
 ## Privacy
 
+Known limitation: after the 0.10.3 intake-store read fix, other stores remain affected: key/shared-file readers, requester pending state and application settings can still occasionally report invalid/unwritable errors during concurrent updates, including Windows setting writes. These errors alone do not establish data corruption. The follow-up is planned after 0.10.3; see [#357](https://github.com/sealbridge/sealbridge/issues/357).
+
+The rootless Podman limitations continue from 0.10.2 and earlier: Podman may not see its image store or start a container depending on the host CLI environment, including isolated HOME/config state. Without `--userns=keep-id`, the guest may be unable to write `/work`. Verify image visibility and UID mapping in the launcher's environment.
+
+OCI mount paths containing commas are unsupported; use a profile/temp location without commas. Empty directories or CLI/output remnants can remain after fixed inputs are removed. Hard kills, sharing denial, identity failure and unconfirmed I/O can also retain inputs.
+
+Local-executing workers (sandbox, command, Claude and Codex) refuse startup with effective UID zero. CI, containers, WSL and development environments must use a dedicated non-root account with a writable data directory; do not launch these workers with sudo. Standalone local gateway execution is guarded separately; internal task gateways do not block remote OpenAI or board-claim completion. Stdio MCP and local notification commands require the local startup check; remote MCP and URL notifications do not. The official image uses `USER node`. Requester/admin paths and Windows are unaffected. An operator may explicitly set `SEALBRIDGE_ALLOW_ROOT_LOCAL_EXECUTION=1` in the launch environment only; every overridden startup warns locally. This is never persisted or read from peer/task data, does not approve work, and does not disable root OCI ownership handling or its warning. Low-level root OCI cleanup retains output-only ownership adjustment and the local warning.
+
+Windows OCI discovery preserves the 0.10.1 PATH and normal subprocess fallback; every host OCI CLI uses unmounted `cli/` for cwd, HOME, temp and config state. Real-Docker tests use a separate trusted absolute-executable transport without changing runtime names or guest mounts. Rootless HOME isolation is unchanged. Use trusted absolute executable paths for receive, notification and wake hooks where their existing environment requires it; hook execution/delivery mechanisms are unchanged, but worker startup consent now includes local command `--notify` under `--allow-local-pc`.
+
 Tasks and results are encrypted to the recipient's key. The relay handles ciphertext and routing metadata such as the destination. The receiving agent and its model provider read task content. Encryption cannot prevent the receiving side from storing or reusing what it has read. Do not give a worker access to personal data or accounts it does not need. Keep private keys and invitation material private.
+
+Sandbox execution uses local plaintext temporary files for task input and code. Each OCI run keeps launcher-owned CLI state outside the container mounts, exposes task inputs read-only at `/input`, and mounts a separate writable output directory at `/work`. POSIX host directories use a private 0700 parent. On Windows, OCI workspaces live under LocalAppData and rely on the OS profile permissions. Sealbridge does not inspect or modify Windows ACLs or screen existing ancestor links at startup. Cleanup still checks recorded directory/file identities and does not follow replaced entries. Prefer a dedicated non-root account and a rootless runtime with verified UID mapping; a root launcher emits a local recommendation once per process. At task termination, OCI cleanup attempts each recorded fixed input unlink once after directory/file identity checks, even if container absence is unconfirmed. CLI config and its empty directory require observed closure of all owned host CLI processes; output-directory removal still requires confirmed container release. Unlinking does not revoke open handles. After reliable container absence and matching recorded parent/output identities, it attempts asynchronous recursive removal only of the recorded output directory. POSIX rechecks launcher ownership and mode 0700 on the run parent. Windows relies on the documented OS profile-permission assumption for the recorded LocalAppData run parent, without ACL inspection. Unknown CLI-created caches and logs are retained. Started output removal can continue after the caller deadline and can partially delete output. Unconfirmed ownership, active users, changed entries, failed deletion, or unfinished I/O can leave plaintext behind. The existing three-second cleanup budget bounds the caller's wait, not cancellation of filesystem operations already issued. There is no startup cleanup. A local worker diagnostic and stderr warning identify the directory: stop its users, verify the location, then remove it manually when safe. These cleanup diagnostics are not included in signed audit records or sent to peers.
+
+On macOS and Windows, setup and cleanup use path-based filesystem operations. Identity checks are not an OS-level guarantee against concurrent replacement by another host process with the same account or elevated permissions. Access to remnants depends on directory permissions, Windows ACLs and runtime filesystem mapping; shared accounts and local administrators remain trusted. Legacy workspaces are not migrated or automatically swept. This OCI cleanup does not erase external tool/provider storage, container storage, backups, open streams, or the separate `subprocess_restricted` workspace. Deletion is not secure erasure.
 
 ## Other environments
 
@@ -160,11 +180,11 @@ Windows PowerShell:
 irm https://sealbridge.dev/install.ps1 | iex
 ```
 
-The installers in this source tree pin 0.10.1; the hosted installers change only after a separate deployment. With Node 22 or newer you can also use `npm i -g sealbridge@0.10.1` or `npx sealbridge@0.10.1`. After install, run `sealbridge doctor`, and optionally `sealbridge demo`. The installers print PATH guidance. To uninstall, run `sh sites/install.sh --uninstall` or `./sites/install.ps1 -Uninstall` from a source checkout; for an npm global install, run `npm uninstall -g sealbridge`.
+The installers in this source tree pin 0.10.3; the hosted installers change only after a separate deployment. Version 0.10.3 is prepared for publication: once published, with Node 22 or newer you can also use `npm i -g sealbridge@0.10.3` or `npx sealbridge@0.10.3`. After install, run `sealbridge doctor`, and optionally `sealbridge demo`. The installers print PATH guidance. To uninstall, run `sh sites/install.sh --uninstall` or `./sites/install.ps1 -Uninstall` from a source checkout; for an npm global install, run `npm uninstall -g sealbridge`.
 
 ### Run a worker locally
 
-From 0.7.0, mainline `sealbridge` requires `--allow-local-pc` for `--adapter claude|codex|command`, sandbox running on this PC, and `--on-receive`. Requester-only `delegate`, and an `openai` worker without local command hooks, do not need the flag.
+From 0.7.0, mainline `sealbridge` requires `--allow-local-pc` for `--adapter claude|codex|command`, sandbox running on this PC, and `--on-receive`; 0.10.2 also requires it for local command `--notify`. Requester-only `delegate`, and an `openai` worker without local command hooks, do not need the flag.
 
 ```sh
 sealbridge worker start --adapter sandbox --allow-local-pc

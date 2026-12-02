@@ -38,6 +38,24 @@ omits `process`, `require`, `fetch`, and `WebSocket` reduces the guest API
 surface. It is not a kernel boundary. Deleting `globalThis.fetch` and `WebSocket`
 in the wrapper has the same limit.
 
+Task APIs are `input`, `callTool(name, args)`, and
+`reportUsage(inputTokens, outputTokens)`, alongside standard JavaScript built-ins.
+Both generated transports use strict evaluation. Queue, completion and waiter
+state live in a bridge closure outside the separately compiled task's lexical
+scope. Every evaluation, including initial task execution, polling and replies,
+has an owner-selected 1–1000 ms ceiling (1000 ms by default) or the remaining task
+deadline, whichever is shorter. Bridge return
+values must be primitive JSON strings before the child host parses them.
+Task exceptions and child failure messages become fixed diagnostics, without
+converting guest exception objects or forwarding child stderr.
+
+The parent validates message shape, request sequence, byte limits, queued bytes,
+and usage values. Runtime entry points also provide each task's tool allowlist
+and budget limits. These checks supplement the parent capability guard, argument
+and resource constraints, active-task checks, owner approval and quota reservation
+before tool effects. They do not turn the VM into an OS security boundary or
+measure unreported computation/provider usage.
+
 Untrusted third-party code requires `oci_container`
 (`isolationLevel: 'oci_container'`). `runContainerOrSubprocessSandbox` then runs
 Podman or Docker with `--network none`, `--read-only`, `--cap-drop ALL`,
@@ -62,6 +80,9 @@ unchanged (`ISOLATION_LEVEL_MISMATCH` on a disallowed level). An unavailable con
 is not retried in the weaker sandbox. The gateway accepts the manifest's
 `subprocess_restricted`, `networkAccess: none`, ephemeral-workspace policy;
 unsupported isolation, network, or filesystem requests fail closed at the gateway.
+Here `networkAccess: none` is a requested policy value, not evidence of OS
+network isolation on the subprocess path. Only the OCI path passes the runtime's
+`--network none` setting; API absence alone does not demonstrate blocked traffic.
 Verification's deterministic checks use the same subprocess driver with tool
 access denied. They are not an `oci_container` run.
 

@@ -786,6 +786,7 @@ export class WorkerNode {
   /** Inbox registry composed with options.revocation when the caller passed one. */
   readonly revocation: RevocationList;
   constructor(readonly options: WorkerNodeOptions) {
+    options.adapter.assertStartup?.();
     assertConnectionsOptions(options);
     this.autoAccept = autoAcceptPolicy(
       options.autoAccept ??
@@ -2617,7 +2618,12 @@ export class WorkerNode {
           this.deliveryService!.recipientStatus.observe(first.payload.envelopeId, 'opened');
         }, activeSignal);
       if (this.options.dailyLimit)
-        consumeDailyTask(this.options.dailyLimit.path, this.options.dailyLimit.maxTasks, m.taskId);
+        consumeDailyTask(
+          this.options.dailyLimit.path,
+          this.options.dailyLimit.maxTasks,
+          m.taskId,
+          this.protocol.now(),
+        );
       if (this.options.inboxPath) {
         const record =
           JSON.stringify({
@@ -2920,6 +2926,20 @@ export class WorkerNode {
         manifest: structuredClone(m),
         input: structuredClone(data.input),
         workspaceDir: workspace,
+        reportOciCleanupWarning: (warning) => {
+          // Separate local sink: no wire, signed audit, progress, or peer error.
+          try {
+            const record = {
+              taskId: m.taskId,
+              workspaceDir: warning.directory,
+              code: warning.code,
+            };
+            if (this.options.onWorkspaceCleanupError)
+              void Promise.resolve(this.options.onWorkspaceCleanupError(record)).catch(() => {});
+            else
+              console.warn(JSON.stringify({ event: 'local_workspace_cleanup_warning', ...record }));
+          } catch {}
+        },
         signal: executionSignal,
         reportUsage: (delta) => gateway!.quota.recordMetrics(delta),
         reportProgress: (progress) => {

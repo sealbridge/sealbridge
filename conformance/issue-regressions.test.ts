@@ -107,7 +107,8 @@ describe('issue 8: sandbox temp directory cleanup', () => {
     ]);
     for (const row of results.slice(0, 3)) expect(row.value).toEqual({ ok: true });
     expect(results[3]?.error).toBe('SANDBOX_TIMEOUT');
-    expect(results[4]?.error).toBe('SANDBOX_HALTED: synthetic cancel');
+    expect(results[4]?.error).toBe('SANDBOX_HALTED');
+    expect(JSON.stringify(results)).not.toContain('synthetic cancel');
     expect(JSON.stringify(results)).not.toContain('EBUSY');
     const cleanups = fsMock.calls.filter((args) => String(args[0]).includes('acp-task-'));
     expect(cleanups.length).toBeGreaterThan(0);

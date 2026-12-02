@@ -198,7 +198,7 @@ describe('Proof 1: memory and environment secret exfiltration', () => {
           timeoutMs: 2000,
           onTool: async () => null,
         }),
-      ).rejects.toThrow(/process is not defined/);
+      ).rejects.toThrow(/^SANDBOX_TASK_FAILED$/);
       const echoed = await runSandbox({
         code: 'return input;',
         input: { who: 'guest' },

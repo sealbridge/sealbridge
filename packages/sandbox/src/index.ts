@@ -7,6 +7,8 @@ import type { ChildProcess } from 'node:child_process';
 import type { Json } from '@acp/core';
 import { resolveNodePermissionArgs } from './permission.js';
 import type { NodePermissionProbe } from './permission.js';
+import { createSandboxMessagePolicy, parseBoundaryText } from './message-policy.js';
+import type { SandboxMessagePolicy } from './message-policy.js';
 export { sanitizedCommandEnvironment } from './command-environment.js';
 export type {
   NodePermissionFlag,
@@ -21,13 +23,29 @@ export {
   resolveNodePermissionArgs,
   subprocessSandboxBoundary,
 } from './permission.js';
-export interface SandboxOptions {
+export interface SandboxOptions extends SandboxMessagePolicy {
   code: string;
   input?: Json;
   timeoutMs: number;
+  /** Owner-selected VM evaluation limit, 1..1000 ms; never supplied by task input. */
+  evaluationTimeoutMs?: number;
   onTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   onUsage?: (inputTokens: number, outputTokens: number) => void;
   signal?: AbortSignal;
+}
+export const DEFAULT_SANDBOX_EVALUATION_TIMEOUT_MS = 1000;
+export const MAX_SANDBOX_EVALUATION_TIMEOUT_MS = 1000;
+export function resolveSandboxEvaluationTimeoutMs(value?: number | string): number {
+  if (value === undefined) return DEFAULT_SANDBOX_EVALUATION_TIMEOUT_MS;
+  const parsed = typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
+  if (
+    typeof parsed !== 'number' ||
+    !Number.isSafeInteger(parsed) ||
+    parsed < 1 ||
+    parsed > MAX_SANDBOX_EVALUATION_TIMEOUT_MS
+  )
+    throw new Error('INVALID_SANDBOX_EVALUATION_TIMEOUT: expected an integer from 1 to 1000 ms');
+  return parsed;
 }
 // The parent process is the only one that holds owner keys and tool handlers.
 // Task values cross that process boundary as JSON. Inside the child, `node:vm`
@@ -37,32 +55,99 @@ export interface SandboxOptions {
 // child-process, worker, and addon access. They do not deny network syscalls
 // (`fetch`, `node:net`, `node:http`, `node:https`, `node:dns`, `node:dgram`).
 // Deleting the Web globals below only hides those names in the wrapper.
-export const sandboxWrapper = String.raw`
+export function createSandboxWrapper(transport: 'ipc' | 'jsonl' = 'ipc'): string {
+  const channel =
+    transport === 'jsonl'
+      ? String.raw`const send=m=>process.stdout.write(JSON.stringify(m)+'\n');process.disconnect=()=>process.stdin.destroy();require('node:readline').createInterface({input:process.stdin}).on('line',l=>process.emit('message',JSON.parse(l)));`
+      : 'const send = message => process.send(message);';
+  const taskPath =
+    transport === 'jsonl'
+      ? `const taskPath = process.argv[2]; if (taskPath !== require('node:path').join(__dirname, 'task.json')) throw new Error('OCI_INPUT_PATH_INVALID');`
+      : `const taskPath = require('node:path').join(__dirname, 'task.json');`;
+  const readTask =
+    transport === 'jsonl'
+      ? String.raw`const saved = fs.lstatSync(taskPath, {bigint:true});
+if (!saved.isFile() || saved.isSymbolicLink() || saved.ino === 0n) throw new Error('OCI_INPUT_FILE_INVALID');
+const fd = fs.openSync(taskPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+let config;
+try {
+  const opened = fs.fstatSync(fd, {bigint:true});
+  if (!opened.isFile() || opened.dev !== saved.dev || opened.ino !== saved.ino || opened.birthtimeNs !== saved.birthtimeNs) throw new Error('OCI_INPUT_FILE_INVALID');
+  config = JSON.parse(fs.readFileSync(fd, 'utf8'));
+} finally { fs.closeSync(fd); }`
+      : `const config = JSON.parse(fs.readFileSync(taskPath, 'utf8'));`;
+  return String.raw`
+'use strict';
+${channel}
+${taskPath}
 const vm = require('node:vm');
 const fs = require('node:fs');
+const { performance } = require('node:perf_hooks');
 try { delete globalThis.fetch; } catch { /* name may be non-configurable */ }
 try { delete globalThis.WebSocket; } catch { /* name may be non-configurable */ }
-const config = JSON.parse(fs.readFileSync('task.json', 'utf8'));
+${readTask}
+const deadline = performance.now() + config.timeoutMs;
+const evaluationTimeoutMs = config.evaluationTimeoutMs ?? 1000;
+if (!Number.isSafeInteger(evaluationTimeoutMs) || evaluationTimeoutMs < 1 || evaluationTimeoutMs > 1000) throw new Error('INVALID_SANDBOX_EVALUATION_TIMEOUT');
 const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' });
-const bootstrap = 'globalThis.queue=[]; globalThis.waiters=new Map(); globalThis.serial=0; globalThis.finished=false; globalThis.callTool=(name,args)=>new Promise((resolve,reject)=>{const id=++serial;waiters.set(id,{resolve,reject});queue.push({id,name,args});}); globalThis.reportUsage=(inputTokens,outputTokens)=>callTool("$usage",{inputTokens,outputTokens}); globalThis.input=JSON.parse(' + JSON.stringify(JSON.stringify(config.input)) + ');';
-vm.runInContext(bootstrap, context, { timeout: 100 });
-new vm.Script('(async()=>{'+config.code+'})().then(value=>{globalThis.result=JSON.stringify({value:value===undefined?null:value});globalThis.finished=true;},error=>{globalThis.result=JSON.stringify({error:String(error)});globalThis.finished=true;});').runInContext(context, { timeout: config.timeoutMs });
+const parseText = ${parseBoundaryText.toString()};
+function evaluate(script) {
+  const remaining = Math.floor(deadline - performance.now());
+  if (remaining < 1) throw new Error('SANDBOX_TIMEOUT');
+  return script.runInContext(context, { timeout: Math.min(evaluationTimeoutMs, remaining) });
+}
+// Compile the task separately: its lexical scope cannot see bridge state.
+const taskScript = new vm.Script('"use strict";\n(async()=>{\n'+config.code+'\n})');
+const bootstrap = new vm.Script('"use strict";(()=>{'+
+  'const stringify=JSON.stringify,parse=JSON.parse,apply=Reflect.apply,then=Promise.prototype.then,PromiseType=Promise;'+
+  'const push=Array.prototype.push,splice=Array.prototype.splice,get=Map.prototype.get,set=Map.prototype.set,remove=Map.prototype.delete;'+
+  'const queue=[],waiters=new Map();let serial=0,finished=false,result=null;'+
+  'const fail=()=>{result={error:"SANDBOX_TASK_FAILED"};finished=true;};'+
+  'const callTool=(name,args)=>new PromiseType((resolve,reject)=>{const id=++serial;apply(set,waiters,[id,{resolve,reject}]);apply(push,queue,[{id,name,args}]);});'+
+  'Object.defineProperties(globalThis,{callTool:{value:callTool},reportUsage:{value:(inputTokens,outputTokens)=>callTool("$usage",{inputTokens,outputTokens})},input:{value:parse('+JSON.stringify(JSON.stringify(config.input))+')}});'+
+  'return {start:task=>{apply(then,task(),[value=>{try{result={value:parse(stringify(value===undefined?null:value))};finished=true;}catch{fail();}},fail]);return "null";},'+
+  'poll:()=>stringify({queued:apply(splice,queue,[0]),finished,result}),'+
+  'reply:text=>{const r=parse(text),w=apply(get,waiters,[r.id]);if(w){apply(remove,waiters,[r.id]);if(r.error)w.reject("SANDBOX_TOOL_FAILED");else w.resolve(r.value);}return "null";}};'+
+'})()');
+// Read these references before any task code runs. No guest values are inspected here.
+const bridge = evaluate(bootstrap);
+const start = bridge.start, poll = bridge.poll, reply = bridge.reply;
+const invokeScript = new vm.Script('(()=>{"use strict";const fn=globalThis.__sandboxInvoke,arg=globalThis.__sandboxArgument;delete globalThis.__sandboxInvoke;delete globalThis.__sandboxArgument;return fn(arg);})()');
+function invoke(fn, argument) {
+  // The temporary entry is removed before task microtasks run; a conflicting
+  // guest property causes fixed-message failure, never a fallback path.
+  Object.defineProperties(context, {__sandboxInvoke:{value:fn,configurable:true},__sandboxArgument:{value:argument,configurable:true}});
+  return parseText(evaluate(invokeScript));
+}
+const fail = () => {send({type:'done',error:'SANDBOX_TASK_FAILED'});process.exit(1);};
+try { invoke(start,evaluate(taskScript)); } catch { fail(); }
 const timer = setInterval(()=>{
  try {
-   const queued=JSON.parse(vm.runInContext('JSON.stringify(queue.splice(0))',context,{timeout:100}));
-   for(const req of queued)process.send({type:'tool',...req});
-   if(vm.runInContext('finished',context,{timeout:100})){clearInterval(timer);process.send({type:'done',...JSON.parse(vm.runInContext('result',context,{timeout:100}))});process.disconnect();}
- } catch(e){process.send({type:'done',error:String(e)});process.exit(1);}
+   const state=invoke(poll);
+   for(const req of state.queued)send({type:'tool',id:req.id,name:req.name,args:req.args});
+   if(state.finished){clearInterval(timer);send({type:'done',...state.result});process.disconnect();}
+ } catch { fail(); }
 },5);
 process.on('message',msg=>{
- try { const data=JSON.stringify(msg); vm.runInContext('{const r=JSON.parse('+JSON.stringify(data)+');const w=waiters.get(r.id);if(w){waiters.delete(r.id);r.error?w.reject(new Error(r.error)):w.resolve(r.value);}}',context,{timeout:100}); }
- catch(e){process.send({type:'done',error:String(e)});process.exit(1);}
+ try { invoke(reply,JSON.stringify(msg)); }
+ catch { fail(); }
 });
 `;
+}
+export const sandboxWrapper = createSandboxWrapper();
 export function sanitizedEnvironment(directory: string): NodeJS.ProcessEnv {
   // Build an allowlist from scratch: NODE_OPTIONS, proxy auth, cloud credentials,
   // provider keys, SSH sockets and inherited PATH never enter the worker.
-  return { LANG: 'C.UTF-8', TZ: 'UTC', HOME: directory, TMPDIR: directory };
+  // Windows temporary-file APIs prefer TEMP/TMP; TMPDIR alone is insufficient.
+  // All home/temp selectors point to this task, never an inherited user location.
+  return {
+    LANG: 'C.UTF-8',
+    TZ: 'UTC',
+    HOME: directory,
+    TMPDIR: directory,
+    TEMP: directory,
+    TMP: directory,
+  };
 }
 /**
  * Argv after `process.execPath` for a `subprocess_restricted` child.
@@ -102,6 +187,8 @@ export function terminateSubprocess(subprocess: {
  * model does not block network syscalls. Untrusted code needs `oci_container`.
  */
 export async function runSandbox(options: SandboxOptions): Promise<Json> {
+  const validateMessage = createSandboxMessagePolicy(options, options.onUsage);
+  const evaluationTimeoutMs = resolveSandboxEvaluationTimeoutMs(options.evaluationTimeoutMs);
   if (
     !Number.isSafeInteger(options.timeoutMs) ||
     options.timeoutMs < 1 ||
@@ -122,6 +209,7 @@ export async function runSandbox(options: SandboxOptions): Promise<Json> {
         code: options.code,
         input: options.input ?? null,
         timeoutMs: options.timeoutMs,
+        evaluationTimeoutMs,
       }),
       { mode: 0o600 },
     );
@@ -141,9 +229,7 @@ export async function runSandbox(options: SandboxOptions): Promise<Json> {
         const finished = () => resolveExit();
         subprocess.once('close', finished);
       });
-      let done = false,
-        requests = 0,
-        stderr = '';
+      let done = false;
       const finish = (error?: Error, result?: Json) => {
         if (done) return;
         done = true;
@@ -152,46 +238,43 @@ export async function runSandbox(options: SandboxOptions): Promise<Json> {
         terminateSubprocess(subprocess);
         error ? reject(error) : resolve(result ?? null);
       };
-      const abort = () => finish(new Error('SANDBOX_HALTED: ' + String(options.signal?.reason)));
+      const abort = () => finish(new Error('SANDBOX_HALTED'));
       const timer = setTimeout(() => finish(new Error('SANDBOX_TIMEOUT')), options.timeoutMs);
       options.signal?.addEventListener('abort', abort, { once: true });
       if (options.signal?.aborted) abort();
-      subprocess.stderr?.on('data', (b: Buffer) => {
-        stderr = (stderr + b.toString()).slice(-4096);
-      });
+      subprocess.stderr?.resume();
       // Requests arrive from another OS process. The child has no tool handlers,
       // capability counters, private keys or credentials, and cannot skip CapGuard.
       let serial = Promise.resolve();
+      let pendingBytes = 0;
       subprocess.on('message', (message: unknown) => {
+        if (done) return;
+        const size = Buffer.byteLength(JSON.stringify(message), 'utf8');
+        pendingBytes += size;
+        if (pendingBytes > 1048576) return finish(new Error('SANDBOX_MESSAGE_LIMIT'));
         serial = serial
           .then(async () => {
             if (done) return;
-            const m = message as {
-              type: string;
-              id: number;
-              name: string;
-              args: Record<string, unknown>;
-              error?: string;
-              value?: Json;
-            };
-            // Output byte cap for one IPC message from the child.
-            if (JSON.stringify(m).length > 1048576)
-              return finish(new Error('SANDBOX_MESSAGE_LIMIT'));
+            const m = validateMessage(message);
             if (m.type === 'done') return finish(m.error ? new Error(m.error) : undefined, m.value);
-            if (m.type !== 'tool' || ++requests > 10000)
-              return finish(new Error('SANDBOX_PROTOCOL'));
             try {
               let value: unknown = null;
               if (m.name === '$usage') {
                 if (!options.onUsage) throw new Error('USAGE_ADAPTER_REQUIRED');
-                options.onUsage(m.args.inputTokens as number, m.args.outputTokens as number);
+                // The message validator already accounted this validated delta.
               } else value = await options.onTool(m.name, m.args);
-              if (!done && subprocess.connected) subprocess.send({ id: m.id, value });
+              const response = JSON.stringify({ id: m.id, value });
+              if (Buffer.byteLength(response, 'utf8') > 1048576)
+                throw new Error('SANDBOX_MESSAGE_LIMIT');
+              if (!done && subprocess.connected) subprocess.send(JSON.parse(response));
             } catch (error) {
-              finish(error instanceof Error ? error : new Error(String(error)));
+              finish(error instanceof Error ? error : new Error('SANDBOX_TOOL_FAILED'));
             }
           })
-          .catch((e) => finish(e as Error));
+          .catch((e) => finish(e instanceof Error ? e : new Error('SANDBOX_PROTOCOL')))
+          .finally(() => {
+            pendingBytes -= size;
+          });
       });
       subprocess.on('error', (e) => finish(e));
       subprocess.on('close', (code) => {
@@ -199,7 +282,7 @@ export async function runSandbox(options: SandboxOptions): Promise<Json> {
         // messages may still be queued behind an asynchronous tool handler.
         // Drain them before deciding that the child failed to return a result.
         void serial.then(() => {
-          if (!done) finish(new Error('SANDBOX_EXIT: ' + code + ' ' + stderr));
+          if (!done) finish(new Error('SANDBOX_EXIT: ' + code));
         });
       });
     });

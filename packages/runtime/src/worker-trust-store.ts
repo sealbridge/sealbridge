@@ -119,6 +119,12 @@ export interface WorkerIntakeStore {
   pendingTask(did: string, taskId: string, proposalDigest: string): boolean;
 }
 const ceiling = 1024 * 1024;
+// A replacement is contention, not evidence of corrupt signed contents.
+class IntakeSnapshotChangedError extends Error {
+  constructor() {
+    super('INTAKE_STORE_BUSY');
+  }
+}
 export const PENDING_MESSAGE =
   'Task inspection and live worker owner approval are required separately from connection consent. No task was accepted. Review with tasks list/show; check connections review list for connection consent. Explicitly submit a fresh task after review. Do not retry automatically.';
 export function workerIntakePath(ownerDid: string, options: LocalIdentityOptions = {}): string {
@@ -156,6 +162,18 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
     this.state = { version: 1, workerOwnerDid: owner.did, requests: [], grants: [], denials: [] };
   }
   private read(): TrustState {
+    let until: number | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return this.readOnce(attempt === 0);
+      } catch (error) {
+        if (!(error instanceof IntakeSnapshotChangedError)) throw error;
+        until ??= performance.now() + 50;
+        if (attempt >= 3 || performance.now() >= until) throw error;
+      }
+    }
+  }
+  private readOnce(allowMissing: boolean): TrustState {
     if (!this.options.path) return structuredClone(this.state);
     const path = this.options.path,
       io = this.io;
@@ -174,18 +192,21 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
         }
       }
       checkPath(path, io, this.platform);
-      const before = io.lstatSync(path);
+      const before = io.lstatSync(path, { bigint: true });
       observed = true;
       checkStat(before);
-      if (before.size > ceiling) throw new Error();
+      if (before.size > BigInt(ceiling)) throw new Error();
       fd = io.openSync(
         path,
         fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
       );
-      const stat = io.fstatSync(fd);
+      const stat = io.fstatSync(fd, { bigint: true });
       checkStat(stat);
-      if (stat.ino !== before.ino || stat.dev !== before.dev || stat.size > ceiling)
-        throw new Error();
+      if (stat.size > BigInt(ceiling)) throw new Error();
+      // Only read the file whose type/ownership we inspected; a rename must
+      // restart all checks, never waive the inode/device comparison.
+      if (stat.ino !== before.ino || stat.dev !== before.dev)
+        throw new IntakeSnapshotChangedError();
       const bytes = Buffer.alloc(ceiling + 1);
       let size = 0;
       while (size < bytes.length) {
@@ -230,7 +251,8 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
         throw new Error();
       return s;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && !observed)
+      if (e instanceof IntakeSnapshotChangedError) throw e;
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && !observed && allowMissing)
         return {
           version: 1,
           workerOwnerDid: this.owner.did,
@@ -740,19 +762,85 @@ export class WorkerTrustStore implements WorkerIntakeStore, ConnectionPersistenc
     if (removeLegacyGrants) s.grants = s.grants.filter((g) => g.did !== peerOwnerDid);
     s.outbox = s.outbox.filter((e) => e.peerOwnerDid !== peerOwnerDid);
   }
-  withdrawConnection(peerOwnerDid: string, requestId: string): void {
-    this.mutateConnections((s) => {
-      const c = s.connections.find((c) => c.peerOwnerDid === peerOwnerDid);
-      if (!c?.outgoing || c.outgoing.requestId !== requestId || c.state !== 'pending')
+  private withdrawalTarget(state: TrustState, requestId: string): string {
+    const missing = () => new Error('CONNECTION_NOT_FOUND');
+    if (state.version !== 2) throw missing();
+    const records = (state.controls ?? []).filter((r) => r.offer.requestId === requestId);
+    const projections = state.connections.filter((c) => c.outgoing?.requestId === requestId);
+    if (records.length > 1 || projections.length > 1) throw missing();
+    const r = records[0],
+      c = projections[0];
+    if (r) {
+      const o = r.offer;
+      if (
+        !r.active ||
+        r.accepted ||
+        r.direction !== 'outgoing' ||
+        o.fromOwnerDid !== this.owner.did ||
+        o.toOwnerDid === this.owner.did ||
+        !r.consent ||
+        !('payload' in r.consent) ||
+        !verifySigned(r.consent, this.owner.did) ||
+        r.consent.payload.type !== 'ConnectionConsent' ||
+        r.consent.payload.v !== 1 ||
+        r.consent.payload.ownerDid !== this.owner.did ||
+        r.consent.payload.requestDigest !== o.requestDigest ||
+        digest(r.consent) !== r.consentDigest ||
+        (!c && Date.parse(o.expiresAt) > this.now()) ||
+        state.denials.includes(o.toOwnerDid) ||
+        state.connections.some(
+          (p) =>
+            p.peerOwnerDid === o.toOwnerDid &&
+            (p.state === 'connected' || (p.outgoing && p.outgoing.requestId !== requestId)),
+        ) ||
+        (c &&
+          (c.state !== 'pending' ||
+            c.peerOwnerDid !== o.toOwnerDid ||
+            c.relayUrl !== o.relayUrl ||
+            c.outgoing!.requestDigest !== o.requestDigest ||
+            c.outgoing!.ownerConsentDigest !== r.consentDigest ||
+            c.outgoing!.createdAt !== Date.parse(o.createdAt) ||
+            c.outgoing!.expiresAt !== Date.parse(o.expiresAt)))
+      )
+        throw missing();
+      assertConnectionOwnerDid(o.toOwnerDid);
+      return o.toOwnerDid;
+    }
+    // Preserve the legacy pending projection path; retained control offers above
+    // also work after their expiring projection has disappeared.
+    if (!c || c.state !== 'pending' || state.denials.includes(c.peerOwnerDid)) throw missing();
+    return c.peerOwnerDid;
+  }
+  private withdrawalRead<T>(read: () => T): T {
+    try {
+      return read();
+    } catch (error) {
+      if (error instanceof Error && error.message === 'INTAKE_STORE_INVALID')
         throw new Error('CONNECTION_NOT_FOUND');
-      for (const r of s.controls ?? [])
-        if (r.offer.requestId === requestId) {
-          r.active = false;
-          r.outbox = [];
+      throw error;
+    }
+  }
+  /** Resolve only a verified local outgoing request, including a retained expired offer. */
+  connectionWithdrawalTarget(requestId: string): string {
+    return this.withdrawalRead(() => this.withdrawalTarget(this.read(), requestId));
+  }
+  withdrawConnection(peerOwnerDid: string, requestId: string): void {
+    this.withdrawalRead(() =>
+      this.mutateConnections((s) => {
+        if (this.withdrawalTarget(s, requestId) !== peerOwnerDid)
+          throw new Error('CONNECTION_NOT_FOUND');
+        const c = s.connections.find((c) => c.peerOwnerDid === peerOwnerDid);
+        for (const r of s.controls ?? [])
+          if (r.offer.requestId === requestId) {
+            r.active = false;
+            r.outbox = [];
+          }
+        if (c) {
+          delete c.outgoing;
+          if (!c.incoming) s.connections = s.connections.filter((r) => r !== c);
         }
-      delete c.outgoing;
-      if (!c.incoming) s.connections = s.connections.filter((r) => r !== c);
-    });
+      }),
+    );
   }
   finishRequestReview(id: string, discard = false): void {
     this.mutate((s) => {

@@ -4,6 +4,65 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+## [0.10.3]
+
+### Fixed
+
+- Harden the default sandbox runner: isolate its internal state from task code, restrict what crosses the VM boundary, normalize failure messages, and validate every sandbox message and per-task tool and usage limit in the parent before dispatch.
+- Clarify the default task API and the distinction between subprocess restrictions and OCI network isolation. These runner changes do not add OS network isolation to the default subprocess.
+- Available from 0.10.3: owners can explicitly withdraw a retained expired outgoing connection request, then use a fresh invitation and fresh consent to reconnect, including after the peer changes agent keys. Use `connections status` to find the old request ID when it no longer appears in `list`. (#354)
+- Preserve multibyte characters split across OCI output chunks and count the existing 1 MiB limit in actual received bytes. (#349, #345)
+- Recreate an expired outgoing connection request using a fresh invitation for the same peer and fresh owner consent; reuse an expired invitation's explicit alias only for the same peer and relay. Requester `connections sync` uses the configured default relay when `--relay` is omitted. (#350, #348)
+- Re-read intake snapshots after a concurrent atomic replacement within a bounded attempt/time window, distinguishing `INTAKE_STORE_BUSY` from `INTAKE_STORE_INVALID` in English and Japanese guidance. Compare device/inode identities exactly as BigInts, including large Windows file numbers. (#358, #356)
+
+### Added
+
+- Include local connection state and next steps in CLI/MCP `CONNECTION_NOT_CONNECTED` guidance, and resolve connection names with `connections status`, rejecting ambiguous or conflicting names. (#350, #348)
+
+### Changed
+
+- Combine sandbox polling into one precompiled VM evaluation and change the former 100 ms initialization/poll/tool-response limit to a default of 1 second, capped by monotonic remaining task time. All evaluations, including the initial task script, use this bound. Worker owners can tighten it with `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS` (integer 1–1000 ms, invalid values rejected before accepting tasks); SDK runners accept `evaluationTimeoutMs`. Synchronous loops can run longer than the former 100 ms guard, while parent timeouts, forced termination, permission checks and output limits remain unchanged. (#344)
+- sandbox の状態確認を事前コンパイルした1回の VM 評価に統合し、初期化・状態確認・ツール応答の100ms上限を既定1秒へ変更しました。最初のタスクスクリプトを含む全評価を単調時計によるタスク残り時間でも制限します。所有者は `SEALBRIDGE_SANDBOX_EVALUATION_TIMEOUT_MS`（1〜1000msの整数、不正値は受付前に拒否）で短縮でき、SDK は `evaluationTimeoutMs` を指定できます。同期ループの停止は従来より遅くなる場合がありますが、親の期限・強制終了・権限検査・出力量制限は維持します。 (#344)
+
+### Known limitations
+
+- Other key/shared-file readers, requester pending state and application settings can still occasionally report invalid/unwritable errors during concurrent updates, including Windows application-setting writes. These errors alone do not establish data corruption. The follow-up is planned after 0.10.3. (#357)
+- 鍵・共通ファイルの読み取り、requester の pending 状態、設定ストアでは、並行更新中にまれに invalid/unwritable エラーが出る制限が残ります。特に Windows の設定書き込みでも発生することがあります。エラーだけでデータ破損を意味するものではなく、対応は 0.10.3 後を予定しています。 (#357)
+- Rootless Podman may not see its image store or start a container depending on the host CLI environment, including isolated HOME/config state. Without `--userns=keep-id`, the guest may be unable to write `/work`; verify image visibility and UID mapping in the launcher's environment.
+- rootless Podman は、分離された HOME・設定領域を含むホスト CLI の環境によってイメージ置き場が見えず、コンテナーを起動できない場合があります。`--userns=keep-id` がない場合は `/work` に書き込めないことがあるため、起動元の環境でイメージの参照可否と UID 対応を確認してください。
+
+## [0.10.2] - 2026-11-28
+
+**Upgrade action for CI, root containers, WSL and Claude/Codex development users:** locally executing workers refuse startup with effective UID zero. Run them as a dedicated non-root user with a writable data directory; do not use sudo. Standalone local gateway execution is guarded separately; internal task gateways do not block remote OpenAI or board-claim completion. Stdio MCP and local notification commands require the local startup check; remote MCP and URL notifications do not. The official image already uses `USER node`. Requester and administration commands, and Windows, are unaffected. An operator may explicitly set `SEALBRIDGE_ALLOW_ROOT_LOCAL_EXECUTION=1` in the launch environment only; every overridden startup warns locally. This is never persisted or read from peer/task data, does not approve work, and does not disable root OCI ownership handling or its warning.
+
+Maintenance update for sandbox workspace handling and Windows OCI operators. Node >=22 and protocol 0.2.0 remain unchanged.
+
+### Fixed
+
+- Separate OCI host CLI state, read-only inputs and writable outputs, preserve launcher ownership of input files, and attempt fixed input removal at task termination, and retain CLI/output state when required process release or workspace identity cannot be confirmed, and attempt asynchronous recursive removal only of released recorded output.
+- Use the protocol clock consistently for worker daily limits. (#341)
+
+### Changed
+
+- Keep Windows OCI workspaces under LocalAppData using OS profile permissions. Windows ACL inspection and startup ancestor screening are not performed; identity-checked cleanup remains conservative. Default subprocess execution is unchanged.
+- Preserve 0.10.1-style Windows runtime discovery PATH and normal subprocess fallback instead of inheriting the operator PATH. Every OCI discovery, run, removal and query uses the unmounted `cli/` as cwd and isolated HOME/temp/config state. Explicit real-Docker tests use a separate trusted absolute-executable transport; that test transport is not a production runtime option.
+- Recommend a dedicated non-root launcher and verified rootless runtime mapping; root OCI launchers receive a local warning once per process.
+- Refresh code review onboarding and bilingual demo documentation, and improve failure-only site preview diagnostics. (#332, #333, #334, #339)
+
+### Upgrade notes
+
+- On Windows PCs with few CPU cores (for example, two), overlapping tasks can cause one task in the default sandbox to fail, as in previous versions.
+  コアの少ない（2 コアなどの）Windows の PC で、仕事が重なると、既定のサンドボックスの 1 つの仕事が失敗することがあります（前の版からある動き）。
+- OCI bind paths containing commas are not supported by the current mount argument syntax; use a profile/temp location without commas. After fixed inputs are removed, empty directories or CLI/output remnants may still remain. Input disappearance is not guaranteed after a hard kill, sharing denial, identity-check failure or unconfirmed I/O.
+- Windows operators should use an appropriately protected OS profile. On macOS and Windows, path-based operations do not establish an atomic boundary against concurrent replacement by the same account or a privileged host process.
+- Rootless HOME isolation remains consistent with 0.10.1; this update does not forward the host HOME or select a different runtime image store. Configure receive, notification and wake hooks with trusted absolute executable paths where required by their existing environment; hook execution/delivery mechanisms are unchanged, but worker startup consent now includes local command `--notify` under `--allow-local-pc`.
+- In the tested Ubuntu 24.04 WSL environment (Podman 4.9.3, UID 1001), ordinary rootless Podman used its cached image successfully, but both 0.10.1 and 0.10.2 launcher runs returned `image not known` with isolated per-run `HOME` and `--pull=never`. Compatibility with other rootless configurations remains unverified.
+- Temporary input and code are plaintext; conservative cleanup can leave files for manual review. There is no automatic legacy workspace sweep or secure-erasure guarantee.
+- On the tested Windows 10.0.26300 host with Node 22.23.5 and Docker Desktop, output containing a guest-created WSL link (tag `0xA000001D`) could not be removed (`EPERM`); the task result and external link target were preserved, and local cleanup warned that output remained. The same benign case completed removal with Node 24.22.3. This observation does not establish behavior for other Node versions or Windows environments.
+- If the daemon is unavailable, cleanup attempts to unlink the original fixed inputs. Active host clients can leave CLI state behind, and an unconfirmed container can leave output behind. Forcibly terminating the launcher before cleanup can leave the entire plaintext workspace.
+- For older workspaces on Windows, inspect the launcher's temporary directory (usually `%TEMP%`). On macOS and Linux, inspect the launcher's `TMPDIR` or the system temporary directory. Look for `acp-oci-*` and use a local warning or run record to identify the exact directory. Stop its processes and containers, verify the location and ownership, and remove only verified entries in that directory. Remove links themselves and remove empty directories last. Leave entries of uncertain origin for the operator to review.
+- Source installers and README package pins target 0.10.2; npm publication and hosted installer/site deployment require separate authorization.
+
 ## [0.10.1] - 2026-11-25
 
 Maintenance update for local relay dependencies, Windows command resolution and project tooling. Node >=22 and protocol 0.2.0 remain unchanged.

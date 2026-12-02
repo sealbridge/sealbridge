@@ -71,11 +71,11 @@ function probe(nodeVersion: string, flags: string[]): NodePermissionProbe {
   return { nodeVersion, flags };
 }
 
-const SANDBOX_ENV_KEYS = ['HOME', 'LANG', 'TMPDIR', 'TZ'] as const;
+const SANDBOX_ENV_KEYS = ['HOME', 'LANG', 'TEMP', 'TMP', 'TMPDIR', 'TZ'] as const;
 
 // Windows/libuv and macOS CoreFoundation inject these after an explicit env
 // block. They are not credentials. Issue 60: an exact key-set comparison fails
-// on Windows even though sanitizedEnvironment only passed the four keys above.
+// on Windows even though sanitizedEnvironment only passed the six keys above.
 const WINDOWS_OS_ENV_KEYS = new Set(
   [
     'ALLUSERSPROFILE',
@@ -300,6 +300,8 @@ describe('P2-13 subprocess_restricted boundary', () => {
         TZ: 'UTC',
         HOME: directory,
         TMPDIR: directory,
+        TEMP: directory,
+        TMP: directory,
       });
       expect(env).not.toHaveProperty('OPENAI_API_KEY');
       expect(env).not.toHaveProperty('NODE_OPTIONS');
@@ -329,6 +331,8 @@ describe('P2-13 subprocess_restricted boundary', () => {
       expect(body.env.HOME).toBe(directory);
       expect(body.env.LANG).toBe('C.UTF-8');
       expect(body.env.TMPDIR).toBe(directory);
+      expect(body.env.TEMP).toBe(directory);
+      expect(body.env.TMP).toBe(directory);
       expect(body.env.TZ).toBe('UTC');
       expect(unexpectedChildEnvKeys(body.env)).toEqual([]);
       expect(body.env.OPENAI_API_KEY).toBeUndefined();
@@ -368,13 +372,14 @@ describe('P2-13 subprocess_restricted boundary', () => {
     try {
       const env = sanitizedEnvironment(directory);
       expect(Object.keys(env).sort()).toEqual([...SANDBOX_ENV_KEYS]);
+      for (const key of ['HOME', 'TEMP', 'TMP', 'TMPDIR']) expect(env[key]).toBe(directory);
       const ran = await runNode(
         [
           '-e',
           'const values=Object.values(process.env).map(String);' +
             'console.log(JSON.stringify({' +
             'keys:Object.keys(process.env).sort(),' +
-            'home:process.env.HOME,lang:process.env.LANG,tmpdir:process.env.TMPDIR,tz:process.env.TZ,' +
+            'home:process.env.HOME,lang:process.env.LANG,tmpdir:process.env.TMPDIR,temp:process.env.TEMP,tmp:process.env.TMP,tz:process.env.TZ,' +
             'leaked:values.some(v=>v.includes("sk-issue60")||v.includes("sk-ant-issue60")' +
             '||v.includes("--inspect"))' +
             '}))',
@@ -388,12 +393,16 @@ describe('P2-13 subprocess_restricted boundary', () => {
         home: string;
         lang: string;
         tmpdir: string;
+        temp: string;
+        tmp: string;
         tz: string;
         leaked: boolean;
       };
       expect(body.home).toBe(directory);
       expect(body.lang).toBe('C.UTF-8');
       expect(body.tmpdir).toBe(directory);
+      expect(body.temp).toBe(directory);
+      expect(body.tmp).toBe(directory);
       expect(body.tz).toBe('UTC');
       expect(body.leaked).toBe(false);
       expect(body.keys).toEqual(expect.arrayContaining([...SANDBOX_ENV_KEYS]));

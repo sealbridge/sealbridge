@@ -125,6 +125,8 @@ it.each([
       TZ: 'UTC',
       HOME: options?.cwd,
       TMPDIR: options?.cwd,
+      TEMP: options?.cwd,
+      TMP: options?.cwd,
       ...expectedNodeMode,
     });
   },
@@ -431,6 +433,8 @@ it('runs with no inherited credentials, plaintext argv/files/logs, or network ca
       TZ: 'UTC',
       HOME: options?.cwd,
       TMPDIR: options?.cwd,
+      TEMP: options?.cwd,
+      TMP: options?.cwd,
     });
     const child = actualSpawn(exe, ['--import', pathToFileURL(hook).href, ...argv!], options);
     const send = child.send.bind(child);

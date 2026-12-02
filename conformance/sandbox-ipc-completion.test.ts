@@ -65,5 +65,5 @@ it('still rejects a child that closes without a result', async () => {
   });
   await expect(
     runSandbox({ code: 'return input;', timeoutMs: 2000, onTool: async () => null }),
-  ).rejects.toThrow('SANDBOX_EXIT: 1 worker failed');
+  ).rejects.toThrow(/^SANDBOX_EXIT: 1$/);
 });

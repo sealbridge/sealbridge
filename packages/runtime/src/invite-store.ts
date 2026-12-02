@@ -439,6 +439,16 @@ export class InviteStore {
   list(): SavedInvite[] {
     return this.read().map((e) => this.publicEntry(e));
   }
+  /** Verified local history, used only to retire an expired invitation-bound offer. */
+  expiredBindingToken(inviteDigest: string, ownerDid: string): string | undefined {
+    const entry = this.read().find(
+      (e) =>
+        e.inviteDigest === inviteDigest &&
+        e.ownerDid === ownerDid &&
+        Date.parse(e.effectiveExpiresAt) <= this.now(),
+    );
+    return entry ? this.token(entry) : undefined;
+  }
   /** Strict validation occurs on every resolution; an expired invite never becomes a DID target. */
   resolve(workerRef: string): { inviteToken: string; invite: Invite } {
     const e = this.find(this.read(), workerRef);
@@ -599,7 +609,22 @@ export class InviteStore {
         if (explicit) duplicate.aliasExplicit = true;
         return { entries, result: duplicate, changed };
       }
-      if (entries.some((e) => e.alias === entry.alias)) throw new Error('ALIAS_EXISTS');
+      const previous = entries.find((e) => e.alias === entry.alias);
+      if (previous) {
+        if (
+          Date.parse(previous.effectiveExpiresAt) > now ||
+          previous.ownerDid !== entry.ownerDid ||
+          previous.agentDid !== entry.agentDid ||
+          previous.relayUrl !== entry.relayUrl
+        )
+          throw new Error('ALIAS_EXISTS');
+        // Keep the old saved reference and expiry evidence; never repoint it to a new token.
+        let archive = previous.id;
+        for (let n = 2; entries.some((e) => e.alias === archive); n++)
+          archive = previous.id.slice(0, 55) + '-' + n;
+        previous.alias = archive;
+        delete previous.aliasExplicit;
+      }
       const stored =
         this.options.secretStore || this.selection() === 'keychain'
           ? this.externalize(entry)

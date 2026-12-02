@@ -91,7 +91,7 @@ accept, acp_list_invites.
 Invitation import (accept/acp_list_invites are available from sealbridge 0.3.0):
 The human runs this command and pastes the invitation at its terminal prompt;
 do not put invitation material in an agent conversation:
-  sealbridge accept --paste --alias reviewer
+  sealbridge accept --paste
 For a loopback/private relay invitation, add --allow-private-relay to accept
 (also supported with a link or --stdin). These relays are blocked by default;
 the flag applies only to this import.
@@ -117,9 +117,12 @@ Connection consent and held requests:
 Task approval and connection consent are separate owner decisions. Without explicit
 connection consent, no connection request is attached. The human can confirm a
 saved invite separately, checking the selected role/DID and peer owner DID:
-  sealbridge connections confirm-invite reviewer --role requester
+Before running, use sealbridge invites list (or MCP acp_list_invites {}) with the same requester identity and replace <invite-alias> with the selected entry's invites[].alias.
+  sealbridge connections confirm-invite <invite-alias> --role requester
   sealbridge connections list --role requester
   sealbridge connections sync --role requester --relay https://relay.sealbridge.dev --once
+Use the invitation's relay; the URL above is an example for the default relay.
+招待の relay を指定します。上記 URL は既定の relay を使う場合の例です。
 Connected means limited with no expiry. Every limited task requires inspection and
 human opening. The standalone CLI displays full validated task content as literal
 JSON with terminal controls escaped. tasks list/show select individual held IDs;
@@ -135,7 +138,10 @@ A plain task creates only a pending task-derived item, not a reviewable signed
 connection offer. On CONNECTION_NOT_PENDING, check connections review list with
 the same role/key and use a listed ID. If empty, use the invitation/connect flow
 above (accept, then connections confirm-invite). Receive the exchange with the
-worker listener or connections sync --once --role worker, then check
+worker listener or run:
+  sealbridge connections sync --once --role worker --relay https://relay.sealbridge.dev
+Use the same relay the worker used for invite create --relay; the URL above is
+an example for the default relay. Then check
 connections review list --role worker on the receiving side. Connection review does not inspect or open
 tasks; explicitly submit a fresh task for display and owner approval in the
 interactive CLI worker. Unaccepted signed offers remain listed for connected peers.
@@ -172,7 +178,9 @@ TTY がなければ limited タスクは保留です。--auto-accept は検査�
 通常のタスクはタスク由来の保留項目だけを作り、審査可能な署名付き接続申し込みにはなりません。
 CONNECTION_NOT_PENDING なら同じ役割・鍵で connections review list を確認し、一覧の ID を使います。
 空なら上記の招待・接続フロー（accept、connections confirm-invite）で申し込みを交換してください。
-待受または connections sync --once --role worker で受信し、受信側で connections review list --role worker を確認します。
+待受または connections sync --once --role worker --relay https://relay.sealbridge.dev で受信します。
+--relay には、そのワーカーが invite create --relay に指定したものと同じ relay を指定してください。上記 URL は既定の relay を使う場合の例です。
+受信側で connections review list --role worker を確認します。
 接続審査だけではタスクを検査・開封しません。完了には対話式 CLI ワーカーで新しいタスクの内容を確認し、実行を承認します。CLI の所有者確認には対話式 TTY が必要で、--auto-accept は検査や接続同意を代替しません。
 保留時は自動再試行せず、所有者の確認後に新しい依頼を明示的に始めます。sync は再送しません。
 招待の取り込み・プレビューだけでは接続しません。役割・ローカル DID・相手の所有者 DID を確認してください。
