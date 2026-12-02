@@ -3,6 +3,7 @@ import { PasskeyApprovalBroker, PasskeyApprovalProvider } from '@acp/runtime';
 import { requireNonRootLocalExecution } from '@acp/runtime-local';
 import { createEventNotifier, isLocalNotificationTarget } from './notify.js';
 import { resolveInviteLink, shareInvite, sharedInviteConsumed } from '@acp/runtime';
+import { printShareMessage } from './invite-guidance.js';
 import { workerIdentityCommand } from './worker-identity.js';
 import { cliName } from './distribution.js';
 import {
@@ -1044,6 +1045,16 @@ export async function networkCommand(
     deliverInvite(inviteOutput!, shared?.link ?? token, !!shared);
     if (shared?.warning) console.error(shared.warning);
     if (shared) console.error(JSON.stringify({ verificationNumber: shared.verificationNumber }));
+    printShareMessage(
+      inviteOutput!,
+      invite.agentCard.payload.name,
+      shared?.link ?? 'https://sealbridge.app/i#' + token,
+      shared?.expiresAt ??
+        new Date(
+          Math.min(Date.parse(invite.expiresAt), Date.parse(invite.agentCard.payload.expiresAt)),
+        ).toISOString(),
+      1,
+    );
     let refreshing = false;
     const rotation = shared?.linkRef
       ? setInterval(() => {
@@ -1072,6 +1083,7 @@ export async function networkCommand(
                   }
                 : inviteOutput!;
             deliverInvite(output, next.link, true);
+            printShareMessage(output, invite.agentCard.payload.name, next.link, next.expiresAt, 1);
             shared = next;
             console.error(
               JSON.stringify({

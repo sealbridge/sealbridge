@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { SavedInvite } from '@acp/runtime';
+import type { InviteOutput } from './invite-output.js';
+import { cliName } from './distribution.js';
+
+/** Presentation only: never resolve identities, contact a relay or run a command. */
+export function shareMessage(name: string, link: string, expiresAt: string, maxUses: number) {
+  // Keep locally chosen names on one terminal line, including terminal/bidi controls.
+  const sender = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+  return {
+    en: `${sender} invites you to request a code review from their AI agent (expires ${expiresAt}; use limit: ${maxUses}). After installing Sealbridge, run ${cliName} accept --paste and paste only the link. Send only to the intended recipient: ${link}`,
+    ja: `${sender} さんから、AI エージェントにコードレビューを頼める招待です（有効期限: ${expiresAt}・利用上限: ${maxUses} 回）。Sealbridge の導入後に ${cliName} accept --paste を実行し、リンクだけを貼り付けてください。この相手だけに送ってください: ${link}`,
+  };
+}
+
+/** Do not copy bearer material into redirected diagnostics or alternate output modes. */
+export function printShareMessage(
+  output: InviteOutput,
+  name: string,
+  link: string,
+  expiresAt: string,
+  maxUses: number,
+): void {
+  if (output.kind !== 'stdout' || !process.stdout.isTTY || !process.stderr.isTTY) return;
+  const message = shareMessage(name, link, expiresAt, maxUses);
+  console.error(message.en + '\n' + message.ja);
+}
+
+function command(args: string[]) {
+  const quote = (value: string) =>
+    /^[A-Za-z0-9_./:=@-]+$/.test(value)
+      ? value
+      : process.platform === 'win32'
+        ? "'" + value.replace(/'/g, "''") + "'"
+        : "'" + value.replace(/'/g, "'\"'\"'") + "'";
+  return { command: [cliName, ...args].map(quote).join(' '), args };
+}
+
+export function acceptNextSteps(saved: SavedInvite, allowPrivateRelay: boolean) {
+  const network = allowPrivateRelay ? ['--allow-private-relay'] : [];
+  const worker = [
+    'worker',
+    'start',
+    '--adapter',
+    'codex',
+    '--allow-local-pc',
+    '--relay',
+    saved.relayUrl,
+    ...network,
+  ];
+  return {
+    notice: {
+      en: 'Suggestions only; no commands below were run. Importing does not authorize work. Use the same local account and data directory.',
+      ja: '以下は提案だけで、コマンドは実行していません。取り込みは作業を許可しません。同じローカルアカウントとデータディレクトリを使ってください。',
+    },
+    listInvites: {
+      ...command(['invites', 'list']),
+      en: 'Check the saved invitation names. The request below uses this invitation’s saved name.',
+      ja: '保存した招待名を確認できます。以下の依頼には、この招待の保存名を使います。',
+    },
+    delegate: {
+      ...command([
+        'delegate',
+        '--to',
+        saved.alias,
+        '--title',
+        'Code review',
+        '--description',
+        'Review this diff',
+        '--input-file',
+        'changes.diff',
+        ...network,
+      ]),
+      en: 'Save the diff as changes.diff, then run in an interactive terminal and review the send approval. The peer and its model provider can read the code.',
+      ja: '差分を changes.diff に保存し、対話端末で実行して送信を承認してください。相手とモデル提供者はコードを読みます。',
+    },
+    connect: {
+      ...command(['connections', 'confirm-invite', saved.alias, ...network]),
+      en: 'For a locally saved long invitation, explicitly confirm a connection in an interactive terminal without sending a task. Short links already request a connection. Wait for the peer before enabling reverse requests.',
+      ja: '長い招待をローカル保存した場合は、対話端末で作業を送らず明示的に接続を確認できます。短いリンクは既に接続を申し込んでいます。逆向きの依頼を許可する前に相手の応答を待ってください。',
+    },
+    allowReverseRequests: {
+      ...command(['connections', 'allow', saved.ownerDid, 'read-only', '--role', 'requester']),
+      en: 'Optional, only after a connection is recorded: allow read-only requests from this peer. The owner DID avoids alias collisions. Check connections list --role requester first.',
+      ja: '任意。接続が記録された後だけ、この相手からの読み取り専用の依頼を許可します。名前の衝突を避けるため持ち主 DID を使います。先に connections list --role requester で確認してください。',
+    },
+    startWorker: {
+      ...command([...worker, '--also-requester']),
+      en: 'Optional: install Codex and configure OPENAI_API_KEY in the worker host environment first. Start a worker listening on the existing requester identity too. This permits local PC access; existing owner approval settings apply. Keep it running.',
+      ja: '任意。先に Codex を導入し、ワーカーのホスト環境に OPENAI_API_KEY を設定してください。既存の依頼者 ID でも待ち受けるワーカーを起動します。ローカル PC へのアクセスを許可し、既存の持ち主の承認設定に従います。起動したままにしてください。',
+    },
+    startMigratedWorker: {
+      ...command(worker),
+      en: 'Use this instead if worker migrate --apply was already completed: the worker already listens as the requester owner; do not use --also-requester.',
+      ja: 'worker migrate --apply を実施済みなら、こちらを使います。依頼者の持ち主 ID で待ち受けるため --also-requester は不要です。',
+    },
+  };
+}
+
+export function formatAcceptNextSteps(steps: ReturnType<typeof acceptNextSteps>): string {
+  return Object.values(steps)
+    .map((step) => step.en + '\n' + step.ja + ('command' in step ? '\n  ' + step.command : ''))
+    .join('\n');
+}

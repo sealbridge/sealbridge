@@ -33,9 +33,16 @@ import { WorkerTrustStore, workerIntakePath } from '../packages/runtime/src/work
 import { randomBytes } from 'node:crypto';
 
 const dirs: string[] = [];
+const ttyDescriptors = [process.stdout, process.stderr].map((stream) =>
+  Object.getOwnPropertyDescriptor(stream, 'isTTY'),
+);
 afterEach(() => {
   dirs.splice(0).forEach((dir) => fs.rmSync(dir, { recursive: true, force: true }));
   vi.restoreAllMocks();
+  [process.stdout, process.stderr].forEach((stream, i) => {
+    if (ttyDescriptors[i]) Object.defineProperty(stream, 'isTTY', ttyDescriptors[i]!);
+    else Reflect.deleteProperty(stream, 'isTTY');
+  });
 });
 function setup() {
   const root = fs.mkdtempSync(join(tmpdir(), 'si1-cli-'));
@@ -176,6 +183,28 @@ it('creates and accepts a short link with matching verification number and immed
   );
   expect(s.errors.join('')).not.toContain(parsed.k);
   expect(s.errors.join('')).not.toContain(token);
+});
+
+it('prints bilingual share copy only to interactive terminals with the actual link deadline', async () => {
+  const s = setup();
+  for (const stream of [process.stdout, process.stderr])
+    Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+  await createInviteCommand(
+    [...createArgs(s.key), '--name', 'Bob ボブ', '--link-expires-in', '600', '--expires-in', '300'],
+    s.options,
+  );
+  const meta = JSON.parse(s.errors[0]);
+  expect(s.logs).toHaveLength(1);
+  const message = s.errors[1];
+  for (const line of message.split('\n')) {
+    expect(line).toContain('Bob ボブ');
+    expect(line).toContain(s.logs[0]);
+    expect(line).toContain(meta.expiresAt);
+  }
+  expect(message).toContain('use limit: 1');
+  expect(message).toContain('利用上限: 1 回');
+  expect(Date.parse(meta.expiresAt) - Date.now()).toBeLessThanOrEqual(300000);
+  expect(Date.parse(meta.expiresAt) - Date.now()).toBeGreaterThan(290000);
 });
 
 it('keeps token as the offline default, supports output files and adds verification metadata', async () => {

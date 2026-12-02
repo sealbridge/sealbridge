@@ -95,7 +95,8 @@ it('imports and lists/removes locally without printing invitation material', asy
   );
   const first = JSON.parse(log.mock.calls.at(-1)![0]);
   await acceptCommand('invites', ['list'], options);
-  const { verificationNumber, relayContacted, ...firstSaved } = first;
+  const { verificationNumber, relayContacted, nextSteps, ...firstSaved } = first;
+  expect(nextSteps.delegate.args.slice(0, 3)).toEqual(['delegate', '--to', 'reviewer']);
   expect(verificationNumber).toMatch(/^\d{6}$/);
   expect(relayContacted).toBe(false);
   expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({ invites: [firstSaved] });
@@ -150,7 +151,8 @@ it.each(
       relayUrl,
     });
     await acceptCommand('invites', ['list'], options);
-    const { verificationNumber, relayContacted, ...savedEntry } = saved;
+    const { verificationNumber, relayContacted, nextSteps, ...savedEntry } = saved;
+    expect(nextSteps.delegate.args).toContain('--allow-private-relay');
     expect(verificationNumber).toMatch(/^\d{6}$/);
     expect(relayContacted).toBe(false);
     expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({ invites: [savedEntry] });

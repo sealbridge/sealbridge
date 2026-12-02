@@ -5,7 +5,32 @@ import { digest, parseAndVerifyInviteToken, inviteLinkVerificationNumber } from 
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { InviteStore, inspectStoredIdentity, resolveStoredIdentity } from '@acp/runtime';
-import type { IdentityStoreOptions, InviteStoreOptions } from '@acp/runtime';
+import type { IdentityStoreOptions, InviteStoreOptions, SavedInvite } from '@acp/runtime';
+import { acceptNextSteps, formatAcceptNextSteps } from './invite-guidance.js';
+
+function printAccepted(
+  result: Parameters<typeof acceptNextSteps>[0] & {
+    verificationNumber: string;
+    relayContacted: boolean;
+    connectionState?: string;
+  },
+  allowPrivateRelay: boolean,
+  options: AcceptOptions,
+  saved: SavedInvite = result,
+): void {
+  const nextSteps = acceptNextSteps(saved, allowPrivateRelay);
+  console.log(JSON.stringify({ ...result, nextSteps }));
+  const output = options.output ?? process.stderr;
+  if (!(output as Writable & { isTTY?: boolean }).isTTY) return;
+  const peer = JSON.stringify(result.displayName);
+  const state = result.connectionState ?? 'imported locally / ローカルに保存';
+  output.write(
+    `Invitation / 招待: ${peer}\nOwner / 接続先: ${result.ownerDid}\nSaved invite / 保存した招待名: ${saved.alias}\nStatus / 状態: ${state}\nVerification number / 確認番号: ${result.verificationNumber}\n` +
+      'Compare this number with the sender through a separate conversation.\n別の連絡手段で送り手と確認番号を照合してください。\n' +
+      formatAcceptNextSteps(nextSteps) +
+      '\n',
+  );
+}
 
 interface AcceptOptions extends InviteStoreOptions, IdentityStoreOptions {
   connectImmediately?: boolean;
@@ -94,7 +119,7 @@ async function paste(options: AcceptOptions): Promise<string> {
     });
   });
 }
-/** User-operated import. Only short links contact the relay; import grants no consent. */
+/** User-operated import. Short links retain their connection handshake, never work permission. */
 export async function acceptCommand(
   command: 'accept' | 'invites',
   args: string[],
@@ -157,7 +182,17 @@ export async function acceptCommand(
     const token = shortLink ? await claimInviteLink(link!, { ...options, relayPolicy }) : link!;
     const owner = await resolveStoredIdentity('requester', options);
     const result = await connectInvite(token, owner, { ...options, alias, relayPolicy });
-    console.log(JSON.stringify({ ...result, relayContacted: true }));
+    // Connection naming can overwrite result.alias. Suggestions must target the
+    // saved invitation that invites list and confirm-invite actually resolve.
+    const saved = (await InviteStore.open(owner, { ...options, relayPolicy }))
+      .list()
+      .find((entry) => entry.workerRef === result.workerRef);
+    printAccepted(
+      { ...result, relayContacted: true },
+      allowPrivateRelay,
+      options,
+      saved ?? { ...result, alias: result.workerRef },
+    );
     return;
   }
   const invite = parseAndVerifyInviteToken(link!, options.now?.() ?? Date.now(), relayPolicy);
@@ -166,5 +201,9 @@ export async function acceptCommand(
   const result = await (
     await InviteStore.open(owner, { ...options, relayPolicy })
   ).import(link!, alias);
-  console.log(JSON.stringify({ ...result, verificationNumber, relayContacted: shortLink }));
+  printAccepted(
+    { ...result, verificationNumber, relayContacted: shortLink },
+    allowPrivateRelay,
+    options,
+  );
 }
