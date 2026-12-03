@@ -8,7 +8,7 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 - Resolve workspace and held-request store paths to their real locations before comparing them.
 
-## [0.10.3]
+## [0.10.3] - 2026-12-02
 
 ### Fixed
 
