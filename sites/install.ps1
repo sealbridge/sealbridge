@@ -39,8 +39,9 @@ function Test-SealbridgeAcceptTerminal {
     }
     if ($Host.Name -ne 'ConsoleHost' -or ![Environment]::UserInteractive) { return $false }
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected) { return $false }
-    # -NonInteractive can still have console handles.
-    if (@([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni' }).Count) { return $false }
+    # Noninteractive execution can still have console handles. Match prefixes
+    # conservatively, including the supported -noni abbreviation.
+    if (@([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-non' }).Count) { return $false }
     return $true
 }
 
@@ -97,13 +98,19 @@ public static class SealbridgeInstallerInvitePipe {
                         input.Write((char)Marshal.ReadInt16(value, i * 2));
                     input.Write('\n');
                 }
-                if (!process.WaitForExit(60000)) { process.Kill(); return false; }
+                if (!process.WaitForExit(60000)) return false;
                 output.GetAwaiter().GetResult();
                 error.GetAwaiter().GetResult();
                 return process.ExitCode == 0;
             } finally {
                 if (value != IntPtr.Zero) Marshal.ZeroFreeBSTR(value);
-                if (!process.HasExited) process.Kill();
+                try {
+                    if (!process.HasExited) process.Kill();
+                } catch (InvalidOperationException) {
+                    // The process may exit between the check and termination.
+                } catch (System.ComponentModel.Win32Exception) {
+                    // Cleanup must not replace the optional import result.
+                }
             }
         }
     }

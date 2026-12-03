@@ -25,12 +25,15 @@ process.stdin.on('end', () => {
 `;
 
 describe.skipIf(windows)('Unix optional invitation with a real controlling terminal', () => {
-  for (const mode of [
+  for (const rawMode of [
     'success',
     'failure',
     'empty',
     'eof',
     'interrupt',
+    'confirm-interrupt',
+    'dash-interrupt',
+    'dash-confirm-interrupt',
     'decline',
     'default',
     'confirm-eof',
@@ -45,7 +48,8 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
     'verbose',
     'export',
   ]) {
-    it(mode, () => {
+    const mode = rawMode.replace(/^dash-/, '');
+    it.skipIf(rawMode.startsWith('dash-') && process.platform !== 'linux')(rawMode, () => {
       const dir = mkdtempSync(join(tmpdir(), 'installer-invite-'));
       try {
         const cli = join(dir, 'fake-cli');
@@ -62,7 +66,7 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
         );
         const result = spawnSync(
           'python3',
-          [resolve('conformance/fixtures/installer-invite-pty.py'), script, mode],
+          [resolve('conformance/fixtures/installer-invite-pty.py'), script, rawMode],
           {
             cwd: dir,
             encoding: 'utf8',
@@ -82,13 +86,15 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
           'empty',
           'eof',
           'interrupt',
+          'confirm-interrupt',
           'decline',
           'default',
           'confirm-eof',
           'other',
         ].includes(mode);
         expect(data.prompted).toBe(interactive);
-        if (mode !== 'interrupt') expect(data.status).toBe(0);
+        expect(data.status).toBe(0);
+        if (mode === 'confirm-eof') expect(data.output).toMatch(/\r?\n$/);
         const imported = ['success', 'failure'].includes(mode);
         expect(existsSync(join(dir, markerName))).toBe(imported);
         if (imported) {
@@ -130,6 +136,7 @@ describe.skipIf(!windows)('Windows optional invitation secure pipe', () => {
       'console-decline',
       'console-skip',
       'console-ci',
+      'console-noninteractive',
       'console-trace',
     ]) {
       const nativeConsole = rawMode.startsWith('console-');
@@ -241,8 +248,8 @@ Write-Host 'preserved-status'
           expect(result.status, result.stdout + result.stderr).toBe(0);
           const data = nativeConsole ? JSON.parse(result.stdout) : undefined;
           if (data) {
-            expect(data.status).toBe(0);
-            expect(data.prompted).toBe(!['skip', 'ci'].includes(mode));
+            expect(data.status, data.output).toBe(0);
+            expect(data.prompted).toBe(!['skip', 'ci', 'noninteractive'].includes(mode));
           }
           const output = data ? data.output : result.stdout + result.stderr;
           expect(output).not.toContain('synthetic-private-invite-249');

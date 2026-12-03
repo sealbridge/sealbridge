@@ -33,8 +33,13 @@ variable export is enabled. It requires a shell-builtin `printf`, so the link
 cannot become an external command argument. As with any terminal application,
 unhandleable termination such as SIGKILL cannot run cleanup.
 
+On macOS, canonical terminal input has a 1024-byte line limit, including the
+newline. Long `acp-invite:` tokens and `/i` links can be truncated before the
+installer reads them and fail to import. Use a short invitation link for this
+prompt, and review its relay and connection effects at confirmation.
+
 On Windows, run the saved script in Windows PowerShell 5.1 or PowerShell 7
-ConsoleHost. The installer skips `-NonInteractive`, non-console hosts, and
+ConsoleHost. The installer skips `-NonInteractive` (including `-noni`), non-console hosts, and
 in-memory/pipeline execution. Both reads use `Read-Host -AsSecureString` (masked
 input). A .NET helper starts the selected Node with only the installed entry
 path and `accept --stdin` in its arguments, converts the secure value in memory,

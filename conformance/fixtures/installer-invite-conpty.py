@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 
 shell, script, mode = sys.argv[1:]
@@ -64,7 +65,7 @@ startup = STARTUPINFOEX()
 startup.StartupInfo.cb = c.sizeof(startup)
 startup.lpAttributeList = c.cast(attributes, c.c_void_p)
 process = PROCESS_INFORMATION()
-command = c.create_unicode_buffer(subprocess.list2cmdline([shell, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script]))
+command = c.create_unicode_buffer(subprocess.list2cmdline([shell, '-NoLogo', '-NoProfile', *(['-noni'] if mode == 'noninteractive' else []), '-ExecutionPolicy', 'Bypass', '-File', script]))
 # Do not let the test runner's redirected standard handles override ConPTY's
 # console handles. Restore this process's handles immediately after creation.
 saved = [(code, k.GetStdHandle(code)) for code in (-10, -11, -12)]
@@ -79,6 +80,7 @@ k.CloseHandle(ir)
 k.CloseHandle(out_w)
 output = b''
 sent = confirmed = False
+closing = None
 deadline = time.monotonic() + 25
 
 def send(value):
@@ -104,7 +106,15 @@ try:
             time.sleep(0.1)
             send(b'n\r' if mode == 'decline' else b'y\r')
         if k.WaitForSingleObject(process.hProcess, 0) == 0:
-            break
+            # Process exit can precede ConPTY's final output. Closing the console
+            # flushes it, while a separate thread lets us keep draining its pipe.
+            if closing is None:
+                closing = threading.Thread(target=k.ClosePseudoConsole, args=(pc,), daemon=True)
+                closing.start()
+            if not closing.is_alive():
+                remaining = w.DWORD()
+                if not k.PeekNamedPipe(out_r, None, 0, None, c.byref(remaining), None) or not remaining.value:
+                    break
         time.sleep(0.02)
     else:
         raise RuntimeError('Console prompt timed out')
@@ -115,7 +125,10 @@ try:
 finally:
     if k.WaitForSingleObject(process.hProcess, 0) != 0:
         k.TerminateProcess(process.hProcess, 99)
-    k.ClosePseudoConsole(pc)
+    if closing is None:
+        k.ClosePseudoConsole(pc)
+    else:
+        closing.join(timeout=1)
     k.DeleteProcThreadAttributeList(attributes)
     for handle in (iw, out_r, process.hThread, process.hProcess):
         k.CloseHandle(handle)

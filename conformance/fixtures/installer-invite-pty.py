@@ -24,6 +24,8 @@ if sys.argv[1] == '--session':
     sys.exit(0)
 
 script, mode = sys.argv[1:]
+shell = '/bin/dash' if mode.startswith('dash-') else '/bin/sh'
+mode = mode.removeprefix('dash-')
 master, slave = pty.openpty()
 before = termios.tcgetattr(slave)
 status_read, status_write = os.pipe()
@@ -44,7 +46,7 @@ for key in ('CI', 'CONTINUOUS_INTEGRATION', 'GITHUB_ACTIONS', 'TF_BUILD', 'BUILD
 if mode == 'ci':
     env['CI'] = 'true'
 flags = {'trace': '-x', 'verbose': '-v', 'export': '-a'}
-args = ['/bin/sh'] + ([flags[mode]] if mode in flags else []) + [script]
+args = [shell] + ([flags[mode]] if mode in flags else []) + [script]
 child = subprocess.Popen(
     [sys.executable, __file__, '--session', str(status_write), str(release_read), *args],
     **streams, env=env, pass_fds=(status_write, release_read),
@@ -71,14 +73,14 @@ try:
             assert not termios.tcgetattr(slave)[3] & termios.ECHO
             sent = True
             if mode == 'interrupt':
-                os.killpg(child.pid, signal.SIGINT)
+                os.write(master, b'\x03')
             else:
                 value = b'\n' if mode == 'empty' else b'\x04' if mode == 'eof' else b'https://sealbridge.app/j#synthetic-private-invite-249\n'
                 os.write(master, value)
         if sent and not confirmed and b'Type y to accept [y/N]: ' in output:
             confirmed = True
             assert not termios.tcgetattr(slave)[3] & termios.ECHO
-            answer = {'decline': b'n\n', 'default': b'\n', 'confirm-eof': b'\x04', 'other': b'yes\n'}.get(mode, b'y\n')
+            answer = {'decline': b'n\n', 'default': b'\n', 'confirm-eof': b'\x04', 'confirm-interrupt': b'\x03', 'other': b'yes\n'}.get(mode, b'y\n')
             os.write(master, answer)
         if select.select([status_read], [], [], 0)[0]:
             status = int(os.read(status_read, 32))

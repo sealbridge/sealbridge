@@ -153,7 +153,10 @@ accept_invite() (
   printf 'A normal invitation token imports only and creates no connection.\nA short link contacts the relay, consumes the link, connects immediately\nto the inviter and sends a connection request. It signs connection consent;\nit does not approve work. Continue? Type y to accept [y/N]: ' >&3
   unset answer
   answer=
-  IFS= read -r answer <&3 || exit 0
+  if ! IFS= read -r answer <&3; then
+    printf '\n' >&3
+    exit 0
+  fi
   restore_tty
   printf '\n' >&3
   [ "$answer" = y ] || exit 0
@@ -168,4 +171,7 @@ accept_invite() (
   unset invite
   exit 0
 )
+# Keep the parent alive until the subshell restores the terminal. A non-empty
+# handler lets the subshell install its own handlers rather than inherit ignore.
+trap ':' 1 2 15
 accept_invite || :

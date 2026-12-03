@@ -177,6 +177,8 @@ irm https://sealbridge.dev/install.ps1 | iex
 
 このソース内のインストーラーは 0.10.3 を固定します。公開サイトのインストーラーへの反映は別途デプロイ後です。0.10.3 は npm で公開済みです。Node 22 以上があれば `npm i -g sealbridge@0.10.3` や `npx sealbridge@0.10.3` も使えます。入れたあとは `sealbridge doctor`、任意で `sealbridge demo` を実行できます。PATH の案内はインストーラーに表示されます。削除はソースのチェックアウトから `sh sites/install.sh --uninstall` または `./sites/install.ps1 -Uninstall`、npm グローバルインストールなら `npm uninstall -g sealbridge` を実行します。
 
+保存したインストーラーを端末で実行したときの任意の案内は、[インストール後の招待取り込み](docs/installer-invites.ja.md)を参照してください。入力の制限と確認時の動作も説明しています。
+
 ### ローカルでワーカーを動かす
 
 0.7.0 から、本流の `sealbridge` で `--adapter claude|codex|command` や、この PC 上の sandbox、`--on-receive` を使うには `--allow-local-pc` が必須です。0.10.2 ではローカルコマンドの `--notify` も対象です。依頼側の `delegate` と、ローカルコマンドの hook を使わない `openai` ワーカーには不要です。
