@@ -91,7 +91,7 @@ export type HeldTransitionSink = (record: HeldRecord, transition: HeldTransition
 export interface HeldRequestStoreOptions extends LocalIdentityOptions {
   now?: () => number;
   transitionSink?: HeldTransitionSink;
-  /** When known, reject a quarantine path inside the adapter workspace. */
+  /** When known, require separate, non-nested quarantine and adapter workspace paths. */
   workspaceDir?: string;
   /** Embedders may select smaller storage bounds. */
   limits?: { envelopeBytes?: number; records?: number; totalEnvelopeBytes?: number };

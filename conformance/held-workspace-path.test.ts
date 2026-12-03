@@ -46,9 +46,132 @@ function directoryLink(
 it('compares equal paths, descendants, siblings and missing suffixes', () => {
   expect(() => check(root, root)).toThrow('QUARANTINE_INVALID');
   expect(() => check(root, join(root, 'missing', 'child'))).toThrow('QUARANTINE_INVALID');
+  expect(() => check(join(root, 'missing', 'child'), root)).toThrow('QUARANTINE_INVALID');
   expect(() => check(join(root, 'work'), join(root, 'work-other'))).not.toThrow();
   expect(() => check(join(root, 'work', 'new'), join(root, 'data', 'new'))).not.toThrow();
   expect(fs.readdirSync(root)).toEqual([]);
+});
+it('compares directory components in filesystem order', (context) => {
+  const workspace = join(root, 'work'),
+    target = join(workspace, 'deep');
+  const alias = join(root, 'aliases', 'entry');
+  fs.mkdirSync(target, { recursive: true });
+  fs.mkdirSync(join(root, 'aliases'));
+  directoryLink(target, alias, process.platform === 'win32' ? 'junction' : 'dir', context);
+  const parent = alias + sep + '..';
+  expect(() => check(workspace, parent + sep + 'new')).toThrow('QUARANTINE_INVALID');
+  expect(() => check(parent, join(workspace, 'new'))).toThrow('QUARANTINE_INVALID');
+  expect(() => check(parent + sep + 'child', workspace)).toThrow('QUARANTINE_INVALID');
+  expect(() => check(parent, join(root, 'separate'))).not.toThrow();
+  expect(() => check(join(root, 'separate'), parent)).not.toThrow();
+});
+it('requires existing directory components before parent references', () => {
+  const separate = join(root, 'separate');
+  const missingParent = join(root, 'missing') + sep + '..' + sep + 'other';
+  expect(() => check(separate, missingParent)).toThrow('QUARANTINE_INVALID');
+  expect(() => check(missingParent, separate)).toThrow('QUARANTINE_INVALID');
+  const file = join(root, 'file');
+  fs.writeFileSync(file, 'unit fixture');
+  expect(() => check(separate, file + sep + '..' + sep + 'other')).toThrow('QUARANTINE_INVALID');
+  fs.mkdirSync(join(root, 'existing'));
+  expect(() => check(separate, join(root, 'existing') + sep + '..' + sep + 'other')).not.toThrow();
+});
+it('accepts separate relative directory paths', () => {
+  const workspace = join(root, 'work'),
+    destination = join(root, 'data');
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(destination);
+  expect(() =>
+    check(relative(process.cwd(), workspace), relative(process.cwd(), destination)),
+  ).not.toThrow();
+});
+it.each(['win32', 'linux'] as const)(
+  'applies parent components after resolved entries on %s',
+  (platform) => {
+    const p = platform === 'win32' ? win32 : posix;
+    const base = platform === 'win32' ? 'C:\\fixture' : '/fixture';
+    const workspace = p.join(base, 'work'),
+      alias = p.join(base, 'aliases', 'entry');
+    const target = p.join(workspace, 'deep');
+    const directories = new Set([
+      p.parse(base).root,
+      base,
+      workspace,
+      target,
+      p.dirname(alias),
+      alias,
+    ]);
+    const io = {
+      ...fs,
+      lstatSync: (path: string) => {
+        if (!directories.has(path)) throw Object.assign(new Error('fixture'), { code: 'ENOENT' });
+        return { isDirectory: () => true };
+      },
+      realpathSync: (path: string) => (path === alias ? target : path),
+      statSync: (path: string) => {
+        expect(path).not.toBe(alias);
+        return { isDirectory: () => directories.has(path) };
+      },
+    } as unknown as typeof fs;
+    const parent = alias + p.sep + '..';
+    expect(() => checkHeldWorkspacePath(workspace, parent + p.sep + 'new', io, platform)).toThrow(
+      'QUARANTINE_INVALID',
+    );
+    expect(() => checkHeldWorkspacePath(parent, p.join(workspace, 'new'), io, platform)).toThrow(
+      'QUARANTINE_INVALID',
+    );
+    expect(() => checkHeldWorkspacePath(parent, p.join(base, 'other'), io, platform)).not.toThrow();
+    expect(() =>
+      checkHeldWorkspacePath(
+        p.join(base, 'other'),
+        p.join(base, 'missing') + p.sep + '..' + p.sep + 'next',
+        io,
+        platform,
+      ),
+    ).toThrow('QUARANTINE_INVALID');
+  },
+);
+it.each(['entry.', 'entry ', '.. ', '. ', '...', '.. .'])(
+  'checks Windows component spelling before normalization: %s',
+  (part) => {
+    let calls = 0;
+    const io = {
+      ...fs,
+      lstatSync: () => {
+        calls++;
+        throw new Error('fixture');
+      },
+    } as typeof fs;
+    for (const base of [
+      'C:\\fixture',
+      '\\\\?\\C:\\fixture',
+      '\\\\server\\share\\fixture',
+      '\\\\?\\UNC\\server\\share\\fixture',
+    ]) {
+      const value = base + '\\' + part + '\\..\\next';
+      expect(() => checkHeldWorkspacePath('C:\\separate', value, io, 'win32')).toThrow(
+        'QUARANTINE_INVALID',
+      );
+      expect(() => checkHeldWorkspacePath(value, 'C:\\separate', io, 'win32')).toThrow(
+        'QUARANTINE_INVALID',
+      );
+    }
+    expect(calls).toBe(0);
+  },
+);
+it('keeps exact dot components and Windows roots distinct from directory names', () => {
+  const io = {
+    ...fs,
+    lstatSync: () => ({ isDirectory: () => true }),
+    realpathSync: (path: string) => path,
+    statSync: () => ({ isDirectory: () => true }),
+  } as unknown as typeof fs;
+  expect(() =>
+    checkHeldWorkspacePath('C:\\fixture\\work', 'C:\\fixture\\existing\\.\\..\\other', io, 'win32'),
+  ).not.toThrow();
+  expect(() =>
+    checkHeldWorkspacePath('C:\\fixture\\work', '\\\\server\\share.\\other', io, 'win32'),
+  ).not.toThrow();
 });
 it('compares directory aliases and retains lexical rejection', (context) => {
   const target = join(root, 'target'),
@@ -73,6 +196,9 @@ it('rejects unresolved directory entries', (context) => {
   );
   expect(() => check(alias, join(root, 'data'))).toThrow('QUARANTINE_INVALID');
   expect(() => check(join(root, 'work'), join(alias, 'child'))).toThrow('QUARANTINE_INVALID');
+  expect(() => check(join(root, 'work'), alias + sep + '..' + sep + 'other')).toThrow(
+    'QUARANTINE_INVALID',
+  );
 });
 it('keeps lexical containment when a directory link resolves elsewhere', (context) => {
   const workspace = join(root, 'work'),
@@ -93,11 +219,13 @@ it.each(['win32', 'linux'] as const)(
     const io = {
       ...fs,
       lstatSync: (path: string) => {
-        if (path !== workspace && path !== destination)
+        if (![p.parse(base).root, base, workspace, destination].includes(path))
           throw Object.assign(new Error('fixture'), { code: 'ENOENT' });
         return { isDirectory: () => true };
       },
-      realpathSync: () => p.join(base, 'actual'),
+      realpathSync: (path: string) =>
+        path === workspace || path === destination ? p.join(base, 'actual') : path,
+      statSync: () => ({ isDirectory: () => true }),
     } as unknown as typeof fs;
     expect(() =>
       checkHeldWorkspacePath(
@@ -197,7 +325,12 @@ it.each(['win32', 'linux'] as const)('compares resolved synthetic paths on %s', 
     ...fs,
     lstatSync: () => ({ isDirectory: () => true }),
     realpathSync: (path: string) =>
-      path === workspace ? p.join(base, 'actual') : p.join(base, 'actual', 'child'),
+      path === workspace
+        ? p.join(base, 'actual')
+        : path === destination
+          ? p.join(base, 'actual', 'child')
+          : path,
+    statSync: () => ({ isDirectory: () => true }),
   } as unknown as typeof fs;
   expect(() => checkHeldWorkspacePath(workspace, destination, io, platform)).toThrow(
     'QUARANTINE_INVALID',
