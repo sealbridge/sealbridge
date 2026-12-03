@@ -20,13 +20,18 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { digest, generateKeyPair, parseAndVerifyInviteToken } from '../packages/core/src/index.js';
-import { RelayAuthRecoveryExhaustedError } from '../packages/relay/src/index.js';
+import {
+  RelayAuthRecoveryExhaustedError,
+  createRelayFetchHandler,
+} from '../packages/relay/src/index.js';
 import type { WorkerNodeOptions } from '../packages/runtime/src/session.js';
 
 const captured = vi.hoisted(() => ({
   options: undefined as WorkerNodeOptions | undefined,
   token: '',
   starts: 0,
+  owners: [] as string[],
+  onStart: undefined as (() => Promise<void>) | undefined,
 }));
 vi.mock('../packages/runtime/dist/index.js', async (original) => {
   const runtime = await original<typeof import('../packages/runtime/src/index.js')>();
@@ -36,12 +41,14 @@ vi.mock('../packages/runtime/dist/index.js', async (original) => {
       constructor(options: WorkerNodeOptions) {
         super(options);
         captured.options = options;
+        captured.owners.push(options.owner.did);
       }
       override invite(ttl?: number) {
         return (captured.token = super.invite(ttl));
       }
       override async start() {
         captured.starts++;
+        await captured.onStart?.();
         return undefined;
       }
     },
@@ -49,8 +56,17 @@ vi.mock('../packages/runtime/dist/index.js', async (original) => {
 });
 import { networkCommand } from '../cli/src/network.js';
 import { deliverInvite, parseInviteOutput } from '../cli/src/invite-output.js';
+import { acceptNextSteps } from '../cli/src/invite-guidance.js';
+import {
+  resolveStoredIdentity,
+  migrateWorkerIdentity,
+  claimInviteLink,
+} from '../packages/runtime/src/index.js';
 
 let dir: string;
+const ttyDescriptors = [process.stdout, process.stderr].map((stream) =>
+  Object.getOwnPropertyDescriptor(stream, 'isTTY'),
+);
 const owner = generateKeyPair();
 beforeEach(() => {
   dir = mkdtempSync(join(realpathSync(tmpdir()), 'sealbridge-worker-output-'));
@@ -58,6 +74,8 @@ beforeEach(() => {
   captured.options = undefined;
   captured.token = '';
   captured.starts = 0;
+  captured.owners = [];
+  captured.onStart = undefined;
   vi.useFakeTimers();
   vi.setSystemTime(protocolTestNow('2026-01-01T00:00:00.000Z'));
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -70,18 +88,23 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  [process.stdout, process.stderr].forEach((stream, i) => {
+    if (ttyDescriptors[i]) Object.defineProperty(stream, 'isTTY', ttyDescriptors[i]!);
+    else Reflect.deleteProperty(stream, 'isTTY');
+  });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
 });
-function start(extra: string[] = []) {
+function start(extra: string[] = [], share = 'token', fetcher?: typeof fetch) {
   return networkCommand(
     'worker',
     [
       'start',
       '--share',
-      'token',
+      share,
       '--allow-local-pc',
       '--key',
       join(dir, 'worker.private.json'),
@@ -93,15 +116,130 @@ function start(extra: string[] = []) {
     ],
     {
       identityOptions: { env: { SEALBRIDGE_DATA_DIR: join(dir, 'data') }, home: dir },
+      fetch: fetcher,
     },
   );
 }
+
+it.each(['token', 'link'])(
+  'shares bilingual worker %s invitations with actual values and unchanged stdout',
+  async (share) => {
+    for (const stream of [process.stdout, process.stderr])
+      Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+    const handler = createRelayFetchHandler();
+    const fetcher: typeof fetch = (input, init) => handler(new Request(input, init));
+    await start(['--name', 'Alice アリス', '--invite-ttl', '600'], share, fetcher);
+    const invite = parseAndVerifyInviteToken(captured.token);
+    const link = stdout().trim().split('\n').at(-1)!;
+    expect(link).toMatch(
+      share === 'link' ? /^https:\/\/sealbridge.app\/j#/ : /^https:\/\/sealbridge.app\/i#/,
+    );
+    const message = vi
+      .mocked(console.error)
+      .mock.calls.map(([value]) => String(value))
+      .find((value) => value.includes('invites you'))!;
+    for (const line of message.split('\n')) {
+      expect(line).toContain('Alice アリス');
+      expect(line).toContain(invite.expiresAt);
+      expect(line).toContain(link);
+    }
+    expect(message).toContain('use limit: 1');
+    expect(message).toContain('利用上限: 1 回');
+    expect(vi.mocked(console.log).mock.calls).toHaveLength(share === 'link' ? 1 : 2);
+  },
+);
+
+it.each([false, true])(
+  'updates worker share text after link renewal (fallback: %s)',
+  async (fallback) => {
+    for (const stream of [process.stdout, process.stderr])
+      Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+    const handler = createRelayFetchHandler();
+    let renewed = false;
+    const fetcher: typeof fetch = (input, init) => {
+      if (renewed && fallback && new URL(String(input)).pathname === '/v1/capabilities')
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      return handler(new Request(input, init));
+    };
+    let first = '';
+    captured.onStart = async () => {
+      first = stdout().trim();
+      await claimInviteLink(first, { fetch: fetcher });
+      renewed = true;
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(stdout().trim().split('\n')).toHaveLength(2));
+    };
+    await start(['--name', 'Alice', '--invite-ttl', '600'], 'link', fetcher);
+    const next = stdout().trim().split('\n')[1];
+    expect(next).not.toBe(first);
+    expect(next).toContain(fallback ? '/i#' : '/j#');
+    const messages = vi
+      .mocked(console.error)
+      .mock.calls.map(([value]) => String(value))
+      .filter((value) => value.includes('invites you'));
+    expect(messages).toHaveLength(2);
+    const event = vi
+      .mocked(console.error)
+      .mock.calls.map(([value]) => String(value))
+      .find((value) => value.startsWith('{') && value.includes('invite_refreshed'))!;
+    for (const line of messages[1].split('\n')) {
+      expect(line).toContain(next);
+      expect(line).toContain(JSON.parse(event).expiresAt);
+      expect(line).not.toContain(first);
+    }
+    expect(stderr().includes('INVITE_LINK_UNSUPPORTED_RELAY')).toBe(fallback);
+  },
+);
+
+it.each(['none', 'file'])(
+  'does not leak human share text through worker %s output',
+  async (kind) => {
+    for (const stream of [process.stdout, process.stderr])
+      Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+    await start(['--invite-output', kind === 'file' ? 'file:' + join(dir, 'invite.txt') : 'none']);
+    metadataOnly();
+    expect(stderr()).not.toContain('invites you');
+  },
+);
 function stdout() {
   return vi
     .mocked(console.log)
     .mock.calls.map((args) => args.join(' ') + '\n')
     .join('');
 }
+
+it.each([false, true])(
+  'starts the suggested worker on the requester identity (migrated: %s)',
+  async (migrated) => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-no-network');
+    const identityOptions = { env: { SEALBRIDGE_DATA_DIR: join(dir, 'data') }, home: dir };
+    const requester = await resolveStoredIdentity('requester', identityOptions);
+    await resolveStoredIdentity('worker', identityOptions);
+    if (migrated) await migrateWorkerIdentity(identityOptions, false);
+    const steps = acceptNextSteps(
+      {
+        workerRef: 'saved:ref',
+        alias: 'reviewer',
+        displayName: 'Bob',
+        ownerDid: owner.did,
+        agentDid: owner.did,
+        relayUrl: 'https://relay.example',
+        importedAt: '',
+        effectiveExpiresAt: '',
+        status: 'current',
+      },
+      false,
+    );
+    const args = (migrated ? steps.startMigratedWorker : steps.startWorker).args!;
+    const handler = createRelayFetchHandler();
+    await networkCommand('worker', [...args.slice(1), '--contacts', join(dir, 'contacts.json')], {
+      identityOptions,
+      fetch: (input, init) => handler(new Request(input, init)),
+    });
+    expect(captured.owners).toContain(requester.did);
+    expect(captured.starts).toBe(captured.owners.length);
+  },
+);
 function stderr() {
   return vi
     .mocked(console.error)

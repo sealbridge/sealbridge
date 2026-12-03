@@ -37,6 +37,7 @@ import {
 } from '@acp/runtime/local-identity';
 import { commandIdentity } from './command-identity.js';
 import { parseInviteOutput, deliverInvite } from './invite-output.js';
+import { printShareMessage } from './invite-guidance.js';
 
 export const SHORT_INVITE_USAGE =
   'Usage: ' +
@@ -253,6 +254,7 @@ export async function createInviteCommand(
       ...(shared.warning ? { warning: shared.warning } : {}),
     }),
   );
+  printShareMessage(output, card.payload.name, link, deadline, maxUses);
   if (qr === 'terminal' && process.stderr.isTTY)
     process.stderr.write(
       await QRCode.toString(link, { type: 'terminal', errorCorrectionLevel: 'L', margin: 4 }),
