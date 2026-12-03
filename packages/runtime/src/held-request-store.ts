@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
+import { checkHeldWorkspacePath } from './held-workspace-path.js';
 import {
   digest,
   isEncryptedEnvelopePayload,
@@ -90,7 +91,10 @@ export type HeldTransitionSink = (record: HeldRecord, transition: HeldTransition
 export interface HeldRequestStoreOptions extends LocalIdentityOptions {
   now?: () => number;
   transitionSink?: HeldTransitionSink;
-  /** When known, reject a quarantine path inside the adapter workspace. */
+  /**
+   * When known, supply an ordinary absolute workspace path to check for overlap at construction.
+   * Catches configuration mistakes; not an isolation boundary.
+   */
   workspaceDir?: string;
   /** Embedders may select smaller storage bounds. */
   limits?: { envelopeBytes?: number; records?: number; totalEnvelopeBytes?: number };
@@ -192,8 +196,7 @@ export class HeldRequestStore {
       )
         fail();
     if (options.workspaceDir !== undefined) {
-      const path = relative(resolve(options.workspaceDir), this.directory);
-      if (!path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep))) fail();
+      checkHeldWorkspacePath(options.workspaceDir, this.directory, this.io, this.platform);
     }
   }
   private directories(): string[] {

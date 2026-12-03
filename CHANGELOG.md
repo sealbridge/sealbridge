@@ -4,6 +4,10 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Fixed
+
+- Check ordinary absolute workspace and held-request store paths using directory identities to catch configuration mistakes at construction. This check is not an isolation boundary.
+
 ## [0.10.3] - 2026-12-02
 
 ### Fixed
