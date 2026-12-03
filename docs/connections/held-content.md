@@ -29,7 +29,9 @@ ordinary absolute path. The store refuses construction when the quarantine and
 adapter workspace paths overlap or cannot be checked. Separate directories that
 have not yet been created remain supported. This catches configuration mistakes;
 it is not an isolation boundary and does not prevent later filesystem changes or
-links created by a task. Custom providers remain host integrations. The standalone CLI supplies built-in
+links created by a task.
+This check cannot identify every way that shared or mounted directories refer to the same location.
+Custom providers remain host integrations. The standalone CLI supplies built-in
 owner-facing task display: `tasks list/show/approve/reject` select individual held
 tasks; interactive workers display each fresh task before their live owner gate.
 Display validates the signed proposal, manifest, recipient and content digest and
