@@ -24,8 +24,12 @@ expiry the caller already read. The store does not open the envelope to read a
 grant, and that input is not a stored field. Bounds:
 100 records, 256 KiB per envelope, 32 MiB of envelopes, plus 8 KiB metadata per
 record; live records are not evicted. POSIX paths use 0700/0600; Windows inherits
-the parent DACL without ACL verification. Supply `workspaceDir` when known to
-reject storage within an adapter workspace. Custom providers remain host integrations. The standalone CLI supplies built-in
+the parent DACL without ACL verification. Supply `workspaceDir` when known as an
+ordinary absolute path. The store refuses construction when the quarantine and
+adapter workspace paths overlap or cannot be checked. Separate directories that
+have not yet been created remain supported. This catches configuration mistakes;
+it is not an isolation boundary and does not prevent later filesystem changes or
+links created by a task. Custom providers remain host integrations. The standalone CLI supplies built-in
 owner-facing task display: `tasks list/show/approve/reject` select individual held
 tasks; interactive workers display each fresh task before their live owner gate.
 Display validates the signed proposal, manifest, recipient and content digest and
