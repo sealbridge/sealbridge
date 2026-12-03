@@ -130,7 +130,7 @@ export function inspectDirectory(
   platform: NodeJS.Platform = process.platform,
 ): void {
   checkPath(path, io, platform);
-  const before = io.lstatSync(path);
+  const before = io.lstatSync(path, { bigint: true });
   checkStat(before, true);
   if (process.platform === 'win32') return;
   const fd = io.openSync(
@@ -138,7 +138,7 @@ export function inspectDirectory(
     fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_DIRECTORY ?? 0),
   );
   try {
-    const stat = io.fstatSync(fd);
+    const stat = io.fstatSync(fd, { bigint: true });
     checkStat(stat, true);
     if (stat.dev !== before.dev || stat.ino !== before.ino) throw failure('IDENTITY_INVALID');
   } finally {
@@ -152,21 +152,43 @@ export function readPrivateFile(
   maxBytes: number,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
+  const deadline = performance.now() + 50;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const contents = readPrivateFileSnapshot(path, io, maxBytes, platform);
+      // A previously observed replacement must never become first-use absence.
+      if (contents === undefined && attempt > 0) throw failure('IDENTITY_BUSY');
+      return contents;
+    } catch (error) {
+      if (!(error instanceof PrivateSnapshotChanged)) throw error;
+      if (attempt >= 3 || performance.now() >= deadline) throw failure('IDENTITY_BUSY');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      if (performance.now() >= deadline) throw failure('IDENTITY_BUSY');
+    }
+  }
+}
+class PrivateSnapshotChanged extends Error {}
+function readPrivateFileSnapshot(
+  path: string,
+  io: typeof fs,
+  maxBytes: number,
+  platform: NodeJS.Platform,
+): string | undefined {
   let fd: number | undefined;
   let observed = false;
   try {
     checkPath(path, io, platform);
     // Check type before opening so special files cannot block the reader.
-    const before = io.lstatSync(path);
+    const before = io.lstatSync(path, { bigint: true });
     observed = true;
     checkStat(before);
     fd = io.openSync(
       path,
       fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
     );
-    const stat = io.fstatSync(fd);
+    const stat = io.fstatSync(fd, { bigint: true });
     checkStat(stat);
-    if (stat.dev !== before.dev || stat.ino !== before.ino) throw failure('IDENTITY_INVALID');
+    if (stat.dev !== before.dev || stat.ino !== before.ino) throw new PrivateSnapshotChanged();
     const bytes = Buffer.alloc(maxBytes + 1);
     let length = 0;
     while (length < bytes.length) {
@@ -177,6 +199,7 @@ export function readPrivateFile(
     if (length > maxBytes) throw failure('IDENTITY_INVALID');
     return bytes.subarray(0, length).toString('utf8');
   } catch (error) {
+    if (error instanceof PrivateSnapshotChanged) throw error;
     if (errno(error) === 'ENOENT' && !observed) return undefined;
     if (
       error instanceof Error &&

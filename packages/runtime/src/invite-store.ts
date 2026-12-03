@@ -232,7 +232,9 @@ export class InviteStore {
         ...e,
         ...(marks.has(this.aliasKey(e)) ? { aliasExplicit: true as const } : {}),
       }));
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+        throw new Error('INVITE_STORE_BUSY');
       throw new Error('INVITE_STORE_INVALID');
     }
   }
