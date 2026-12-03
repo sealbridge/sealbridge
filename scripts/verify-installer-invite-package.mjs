@@ -14,7 +14,8 @@ const core = await load('packages/core/dist/index.js');
 const { acceptCommand } = await load('cli/dist/accept.js');
 const { shareInvite } = await load('packages/runtime/dist/invite-links.js');
 const { createRelayFetchHandler } = await load('packages/relay/dist/fetch.js');
-assert.equal(JSON.parse(readFileSync(join(root, 'package.json'))).version, '0.10.1');
+const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
+assert.equal(JSON.parse(readFileSync(join(root, 'package.json'))).version, version);
 const owner = core.generateKeyPair();
 const token = core.createInviteToken(
   {
@@ -115,7 +116,7 @@ try {
 }
 console.log(
   JSON.stringify(
-    { version: '0.10.1', evidence: 'locally built package; not a published artifact', records },
+    { version, evidence: 'locally built package; not a published artifact', records },
     null,
     2,
   ),

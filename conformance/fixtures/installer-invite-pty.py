@@ -1,5 +1,6 @@
 """Exercise the actual POSIX prompt with a controlling PTY; synthetic data only."""
 import errno
+import fcntl
 import json
 import os
 import pty
@@ -17,7 +18,6 @@ before = termios.tcgetattr(slave)
 
 def attach():
     os.setsid()
-    import fcntl
     fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
 
 streams = dict(stdin=slave, stdout=slave, stderr=slave)
@@ -63,7 +63,17 @@ try:
             os.write(master, answer)
         if child.poll() is not None:
             while select.select([master], [], [], 0)[0]:
-                output += os.read(master, 65536)
+                # macOS reports a readable PTY at EOF; Linux may report EIO.
+                # Neither means there is more output to drain.
+                try:
+                    remaining = os.read(master, 65536)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break
+                if not remaining:
+                    break
+                output += remaining
             break
     else:
         raise RuntimeError('prompt hung')

@@ -111,6 +111,8 @@ describe.skipIf(!windows)('Windows optional invitation secure pipe', () => {
   for (const shell of ['powershell.exe', 'pwsh']) {
     for (const rawMode of [
       'success',
+      'utf8-success',
+      'utf8-failure',
       'failure',
       'empty',
       'read-error',
@@ -131,7 +133,9 @@ describe.skipIf(!windows)('Windows optional invitation secure pipe', () => {
       'console-trace',
     ]) {
       const nativeConsole = rawMode.startsWith('console-');
-      const mode = rawMode === 'console-trace' ? 'success' : rawMode.replace(/^console-/, '');
+      const mode = ['console-trace', 'utf8-success'].includes(rawMode)
+        ? 'success'
+        : rawMode.replace(/^(console|utf8)-/, '');
       it(`${shell}: ${rawMode}`, () => {
         const dir = mkdtempSync(join(tmpdir(), 'installer-invite-'));
         try {
@@ -175,6 +179,8 @@ $acceptFromFile = $${mode !== 'pipeline'}
 $PackageName = 'sealbridge'
 $npmDir = ${psQuote(dir)}
 $runtime = @{Path = ${psQuote(process.execPath)}}
+${rawMode.startsWith('utf8-') ? '[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($true)' : ''}
+$previousInputEncoding = [Console]::InputEncoding
 ${
   interactive && !nativeConsole
     ? `function Test-SealbridgeAcceptTerminal { return $true }
@@ -200,6 +206,7 @@ function Read-Host {
 $global:LASTEXITCODE = 37
 ${rawMode === 'console-trace' ? "Start-Transcript -Path './transcript.txt' | Out-Null\nSet-PSDebug -Trace 2" : ''}
 Invoke-SealbridgeOptionalAccept
+if ([Console]::InputEncoding.CodePage -ne $previousInputEncoding.CodePage -or [Console]::InputEncoding.GetPreamble().Length -ne $previousInputEncoding.GetPreamble().Length) { throw 'Input encoding changed' }
 ${rawMode === 'console-trace' ? 'Set-PSDebug -Off\nStop-Transcript | Out-Null' : ''}
 if ($global:LASTEXITCODE -ne 37) { throw 'Exit status changed' }
 Write-Host 'preserved-status'

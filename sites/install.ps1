@@ -77,7 +77,15 @@ public static class SealbridgeInstallerInvitePipe {
         start.RedirectStandardError = true;
         using (var process = new Process()) {
             process.StartInfo = start;
-            process.Start();
+            // .NET Framework creates and flushes its stdin writer during Start.
+            // Use BOM-free UTF-8 before that writer can emit a console preamble.
+            var previousEncoding = Console.InputEncoding;
+            try {
+                Console.InputEncoding = new UTF8Encoding(false);
+                process.Start();
+            } finally {
+                Console.InputEncoding = previousEncoding;
+            }
             // Drain without retaining or displaying peer-controlled output.
             var output = process.StandardOutput.BaseStream.CopyToAsync(System.IO.Stream.Null);
             var error = process.StandardError.BaseStream.CopyToAsync(System.IO.Stream.Null);

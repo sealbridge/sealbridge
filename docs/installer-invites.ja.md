@@ -6,13 +6,13 @@
 Enter で省略できます。貼り付けだけでは送信しません。続く非表示の確認入力で、正確に `y` と答えた場合だけ取り込みます。
 Enter・EOF・`n`・`yes`・その他の返答は省略します。不明な文字列も同じ確認を通るため、URL の表記や空白で確認を回避できません。
 
-確認文は、固定版 0.10.1 の動作を説明します。
+確認文は、固定版 CLI の動作を説明します。
 
 - 通常のトークン（長い `/i` リンクと `acp://invite` 形式を含む）はローカルに保存するだけで、接続を作りません。
 - 短い `/j`・`sealbridge://join` リンクは中継器へ通信し、リンクを消費し、接続への同意に署名して招待者へすぐ接続要求を送ります。
   接続は保留のままの場合があります。作業の許可は別です。
 
-`sealbridge@0.10.1` / `sealbridge-local@0.10.1` の固定は維持します。
+main の `sealbridge@0.10.3` / `sealbridge-local@0.10.3` の固定を維持します。
 省略するには `sh install.sh --no-accept` または `& ./install.ps1 -NoAccept` を使います。
 CI、標準入出力・標準エラーのリダイレクト、パイプ、端末がない環境でも省略します。
 したがって `curl ... | sh` と `irm ... | iex` は質問せずインストールします。
@@ -38,14 +38,14 @@ Windows は保存したスクリプトを Windows PowerShell 5.1 / PowerShell 7 
 
 ## 検証とレビューの証拠
 
-注釈付き `v0.10.1` タグのコミットは、マージ済み準備 PR
+初期の検証で使った注釈付き `v0.10.1` タグのコミットは、マージ済み準備 PR
 [#330](https://github.com/sealbridge/sealbridge/pull/330) の
 `f8eac9f5a7b5035b24b1545dd9cfb27e8cefd6bd`、tree は
 `a8c3b3d17577146ccd07ee4eee7bfafc006820d8` と一致します。
 そのソースの archive、固定 lockfile、`pnpm run package:cli`、`npm pack --ignore-scripts` で作ったローカル tarball を展開して検証しました。
-初回調査時に npm の0.10.1は E404、GitHub release は未作成でした。公開物の検証ではなく、ローカルビルドの証拠です。
+初回調査時に npm の0.10.1は E404、GitHub release は未作成でした。これは過去のローカルビルドの証拠で、現在の固定版の公開物を検証したものではありません。
 
-再現手順は `node scripts/verify-installer-invite-package.mjs /path/to/unpacked/package` です。
+現在のリポジトリと同じバージョンでローカルビルドしたパッケージは、`node scripts/verify-installer-invite-package.mjs /path/to/unpacked/package` で検証します。
 合成した署名済みトークン・不正入力・空入力・複数行を、実際のパッケージ CLI の標準入力に渡し、質問もエコーもないこと、有効な入力だけ成功することを確認します。
 トークン・長いリンク・ACP URI・2形式の短いリンクは、メモリ内中継器を注入して通信・接続同意の差も確認します。
 外部通信は行わず、表示は真偽値・終了状態だけ、使い捨ての保存状態は削除します。
