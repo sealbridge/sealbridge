@@ -12,9 +12,22 @@ import sys
 import termios
 import time
 
+# Keep the controlling session alive until the parent has checked restoration.
+# macOS revokes its slave terminal when the session leader exits.
+if sys.argv[1] == '--session':
+    status_fd, release_fd = map(int, sys.argv[2:4])
+    signal.signal(signal.SIGINT, lambda *_: None)
+    status = subprocess.call(sys.argv[4:])
+    os.write(status_fd, str(status).encode())
+    os.close(status_fd)
+    os.read(release_fd, 1)
+    sys.exit(0)
+
 script, mode = sys.argv[1:]
 master, slave = pty.openpty()
 before = termios.tcgetattr(slave)
+status_read, status_write = os.pipe()
+release_read, release_write = os.pipe()
 
 def attach():
     os.setsid()
@@ -32,7 +45,13 @@ if mode == 'ci':
     env['CI'] = 'true'
 flags = {'trace': '-x', 'verbose': '-v', 'export': '-a'}
 args = ['/bin/sh'] + ([flags[mode]] if mode in flags else []) + [script]
-child = subprocess.Popen(args, **streams, env=env, preexec_fn=attach if mode != 'no-tty' else os.setsid)
+child = subprocess.Popen(
+    [sys.executable, __file__, '--session', str(status_write), str(release_read), *args],
+    **streams, env=env, pass_fds=(status_write, release_read),
+    preexec_fn=attach if mode != 'no-tty' else os.setsid,
+)
+os.close(status_write)
+os.close(release_read)
 output = b''
 sent = False
 confirmed = False
@@ -61,7 +80,8 @@ try:
             assert not termios.tcgetattr(slave)[3] & termios.ECHO
             answer = {'decline': b'n\n', 'default': b'\n', 'confirm-eof': b'\x04', 'other': b'yes\n'}.get(mode, b'y\n')
             os.write(master, answer)
-        if child.poll() is not None:
+        if select.select([status_read], [], [], 0)[0]:
+            status = int(os.read(status_read, 32))
             while select.select([master], [], [], 0)[0]:
                 # macOS reports a readable PTY at EOF; Linux may report EIO.
                 # Neither means there is more output to drain.
@@ -79,10 +99,14 @@ try:
         raise RuntimeError('prompt hung')
     restored = termios.tcgetattr(slave) == before
     assert b'synthetic-private-invite-249' not in output, 'invitation leaked'
-    print(json.dumps(dict(status=child.returncode, prompted=sent, restored=restored, output=output.decode(errors='replace'))))
+    print(json.dumps(dict(status=status, prompted=sent, restored=restored, output=output.decode(errors='replace'))))
 finally:
-    if child.poll() is None:
+    os.close(release_write)
+    try:
+        child.wait(timeout=1)
+    except subprocess.TimeoutExpired:
         os.killpg(child.pid, signal.SIGKILL)
-    child.wait()
+        child.wait()
+    os.close(status_read)
     os.close(master)
     os.close(slave)
