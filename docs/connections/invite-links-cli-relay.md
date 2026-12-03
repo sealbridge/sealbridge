@@ -65,7 +65,10 @@ connection/import status, six-digit verification number and these suggestions.
 Compare the verification number with the sender through a separate conversation.
 Command strings use PowerShell quoting
 on Windows and POSIX shell quoting elsewhere; applications should use the argument
-arrays. The examples suggest an interactive `delegate --to <alias>` using a
+arrays. Worker suggestions use validated, normalized relay addresses. Values
+unsuitable for command guidance produce a bilingual warning instead of a command
+or argument array. Human-readable fields use consistent terminal formatting.
+The examples suggest an interactive `delegate --to <alias>` using a
 `changes.diff` file. `invites list` shows the saved name used by the suggested
 `delegate` and `connections confirm-invite` commands, even when the connection
 has a different name. Short links already request a connection; the confirmation

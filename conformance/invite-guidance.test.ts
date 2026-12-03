@@ -27,6 +27,8 @@ import {
   acceptNextSteps,
   formatAcceptNextSteps,
   shareMessage,
+  guidanceCommand,
+  terminalText,
 } from '../cli/src/invite-guidance.js';
 
 const roots: string[] = [];
@@ -64,7 +66,7 @@ it.each([
     const executeTask = vi.fn(async () => ({}));
     const worker = new WorkerNode({
       owner,
-      name: 'Bob ボブ',
+      name: 'Bob ボブ\u202e',
       identityOptions,
       relay: new HttpRelayClient('https://relay.example', fetcher, owner),
       relayUrl: 'https://relay.example',
@@ -127,6 +129,7 @@ it.each([
       if (!explicitAlias) expect(result.alias).not.toBe(saved.alias);
       expect(result.verificationNumber).toMatch(/^\d{6}$/);
       expect(human).toContain('Bob ボブ');
+      expect(human).not.toMatch(/[\p{Cf}\p{Zl}\p{Zp}]/u);
       expect(human).toContain(result.verificationNumber);
       expect(human).toContain('確認番号');
       expect(human).toContain(owner.did);
@@ -218,7 +221,7 @@ it('keeps command examples parseable and does not embed names as commands', asyn
   writeFileSync(join(root, 'changes.diff'), 'diff --git a/a b/a\n');
   const child = spawnSync(
     process.execPath,
-    [resolve('cli/dist/index.js'), ...steps.delegate.args],
+    [resolve('cli/dist/index.js'), ...steps.delegate.args!],
     {
       cwd: root,
       encoding: 'utf8',
@@ -231,7 +234,10 @@ it('keeps command examples parseable and does not embed names as commands', asyn
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   // Help routes validate the command family without starting a worker or sending a task.
   for (const step of [steps.delegate, steps.startWorker, steps.startMigratedWorker])
-    await networkCommand(step.args[0] as 'delegate' | 'worker', [...step.args.slice(1), '--help']);
+    await networkCommand(step.args![0] as 'delegate' | 'worker', [
+      ...step.args!.slice(1),
+      '--help',
+    ]);
   expect(log).toHaveBeenCalledTimes(3);
   expect(
     shareMessage(
@@ -241,4 +247,135 @@ it('keeps command examples parseable and does not embed names as commands', asyn
       1,
     ).en,
   ).not.toMatch(/[\n\u001b\u202E]/);
+});
+
+function savedForGuidance(relayUrl = 'https://relay.example') {
+  return {
+    workerRef: 'saved:ref',
+    alias: 'reviewer',
+    displayName: 'Reviewer',
+    ownerDid: 'did:key:example',
+    agentDid: 'did:key:example',
+    relayUrl,
+    importedAt: '',
+    effectiveExpiresAt: '',
+    status: 'current' as const,
+  };
+}
+
+it.each([
+  ['https://RELAY.example:443/team/', false, 'https://relay.example/team'],
+  ['https://relay.example:8443/team%20one/', false, 'https://relay.example:8443/team%20one'],
+  ['http://127.0.0.1:8787/relay/', true, 'http://127.0.0.1:8787/relay'],
+  ['https://[2606:4700:4700::1111]:8443/relay', false, 'https://[2606:4700:4700::1111]:8443/relay'],
+] as const)('uses a validated canonical relay for %s', (input, allowPrivate, expected) => {
+  const steps = acceptNextSteps(savedForGuidance(input), allowPrivate);
+  for (const step of [steps.startWorker, steps.startMigratedWorker]) {
+    expect(step.args![step.args!.indexOf('--relay') + 1]).toBe(expected);
+    expect(step.warning).toBeUndefined();
+    expect(step.command).toContain(expected);
+  }
+});
+
+it.each([
+  'https://relay.example/\tteam',
+  'https://relay.example/\nteam',
+  'https://relay.example/\u202eteam',
+  'https://relay.example/\u2028team',
+  'https://relay.example/%0Ateam',
+  'https://relay.example/%E2%80%AEteam',
+  'ftp://relay.example/team',
+  'https://relay_example/team',
+  'https://relay.example:0/team',
+  'https://relay.example:70000/team',
+  'https://relay.example/team?view=1',
+  'https://relay.example/team#section',
+  'https://reader@relay.example/team',
+  'https://relay.example/team;extra',
+  'http://127.0.0.1:8787',
+  'https://relay.example/%notencoded',
+])('omits worker suggestions for an unsupported relay value %j', (relay) => {
+  const steps = acceptNextSteps(savedForGuidance(relay), false);
+  for (const step of [steps.startWorker, steps.startMigratedWorker]) {
+    expect(step).not.toHaveProperty('command');
+    expect(step).not.toHaveProperty('args');
+    expect(step.warning?.en).toContain('Command omitted');
+  }
+  const rendered = formatAcceptNextSteps(steps);
+  expect(rendered).not.toContain('sealbridge worker start');
+  expect(rendered).toContain('Command omitted');
+  expect(rendered).not.toContain(relay);
+});
+
+it.each(['win32', 'linux'] as const)('formats ordinary quoted arguments for %s', (platform) => {
+  const result = guidanceCommand(
+    ['example', "team's notes", '日本語', 'two words', '@team'],
+    platform,
+  );
+  expect(result.args).toEqual(['example', "team's notes", '日本語', 'two words', '@team']);
+  expect(result.command).toBe(
+    platform === 'win32'
+      ? "sealbridge example 'team''s notes' '日本語' 'two words' '@team'"
+      : "sealbridge example 'team'\"'\"'s notes' '日本語' 'two words' '@team'",
+  );
+});
+
+it.each([
+  '\n',
+  '\r',
+  '\t',
+  '\u001b',
+  '\u202e',
+  '\u200d',
+  '\u2028',
+  '\u2029',
+  '\u2018',
+  '\u2019',
+  '\u201a',
+  '\u201b',
+  '\u201c',
+  '\u201d',
+  '\u201e',
+  '\u201f',
+])('omits guidance arguments containing unsupported characters %j', (character) => {
+  for (const platform of ['win32', 'linux'] as const) {
+    expect(guidanceCommand(['example', 'team' + character + 'name'], platform)).toEqual({
+      warning: expect.objectContaining({ en: expect.stringContaining('Command omitted') }),
+    });
+  }
+  const saved = {
+    ...savedForGuidance(),
+    alias: 'team' + character + 'name',
+    ownerDid: 'owner' + character,
+  };
+  const steps = acceptNextSteps(saved, false);
+  for (const step of [steps.delegate, steps.connect, steps.allowReverseRequests]) {
+    expect(step.command).toBeUndefined();
+    expect(step.args).toBeUndefined();
+    expect(step.warning).toBeDefined();
+  }
+});
+
+it('uses common terminal formatting for human guidance', () => {
+  expect(terminalText('A\tB\u202eC\u2028D')).toBe('A B C D');
+  const messages = shareMessage('A\u202eB', 'link\ntext', 'date\ttext', 1);
+  for (const message of Object.values(messages))
+    expect(message).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  const steps = acceptNextSteps(savedForGuidance(), false);
+  steps.notice.en = 'A\u202eB';
+  expect(formatAcceptNextSteps(steps)).toContain('A B');
+});
+
+it('describes accept output and connection behavior in help', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await acceptCommand('accept', ['--help']);
+  const help = String(log.mock.calls[0][0]);
+  for (const text of [
+    'nextSteps',
+    'Short links request a connection',
+    'long invitations are saved locally',
+    'Importing does not authorize work',
+    'Suggested commands are not executed',
+  ])
+    expect(help).toContain(text);
 });

@@ -3,7 +3,7 @@ import { PasskeyApprovalBroker, PasskeyApprovalProvider } from '@acp/runtime';
 import { requireNonRootLocalExecution } from '@acp/runtime-local';
 import { createEventNotifier, isLocalNotificationTarget } from './notify.js';
 import { resolveInviteLink, shareInvite, sharedInviteConsumed } from '@acp/runtime';
-import { printShareMessage } from './invite-guidance.js';
+import { printShareMessage, terminalText } from './invite-guidance.js';
 import { workerIdentityCommand } from './worker-identity.js';
 import { cliName } from './distribution.js';
 import {
@@ -1083,6 +1083,7 @@ export async function networkCommand(
                   }
                 : inviteOutput!;
             deliverInvite(output, next.link, true);
+            if (next.warning) console.error(terminalText(next.warning));
             printShareMessage(output, invite.agentCard.payload.name, next.link, next.expiresAt, 1);
             shared = next;
             console.error(

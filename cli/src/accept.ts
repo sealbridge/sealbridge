@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { InviteStore, inspectStoredIdentity, resolveStoredIdentity } from '@acp/runtime';
 import type { IdentityStoreOptions, InviteStoreOptions, SavedInvite } from '@acp/runtime';
-import { acceptNextSteps, formatAcceptNextSteps } from './invite-guidance.js';
+import { acceptNextSteps, formatAcceptNextSteps, terminalText } from './invite-guidance.js';
 
 function printAccepted(
   result: Parameters<typeof acceptNextSteps>[0] & {
@@ -22,10 +22,10 @@ function printAccepted(
   console.log(JSON.stringify({ ...result, nextSteps }));
   const output = options.output ?? process.stderr;
   if (!(output as Writable & { isTTY?: boolean }).isTTY) return;
-  const peer = JSON.stringify(result.displayName);
+  const peer = JSON.stringify(terminalText(result.displayName));
   const state = result.connectionState ?? 'imported locally / ローカルに保存';
   output.write(
-    `Invitation / 招待: ${peer}\nOwner / 接続先: ${result.ownerDid}\nSaved invite / 保存した招待名: ${saved.alias}\nStatus / 状態: ${state}\nVerification number / 確認番号: ${result.verificationNumber}\n` +
+    `Invitation / 招待: ${peer}\nOwner / 接続先: ${terminalText(result.ownerDid)}\nSaved invite / 保存した招待名: ${terminalText(saved.alias)}\nStatus / 状態: ${terminalText(state)}\nVerification number / 確認番号: ${terminalText(result.verificationNumber)}\n` +
       'Compare this number with the sender through a separate conversation.\n別の連絡手段で送り手と確認番号を照合してください。\n' +
       formatAcceptNextSteps(nextSteps) +
       '\n',
@@ -129,7 +129,7 @@ export async function acceptCommand(
     console.log(
       USAGE +
         (command === 'accept'
-          ? '\n--stdin reads one link from a pipe or file until EOF (68 KiB, 10 seconds); TTY input is rejected. Use --paste at a terminal. Output is token-free JSON with verificationNumber and relayContacted. --no-network refuses short links requiring relay access.\n--allow-private-relay permits loopback/private relay invitations for this import; blocked by default.'
+          ? '\n--stdin reads one link from a pipe or file until EOF (68 KiB, 10 seconds); TTY input is rejected. Use --paste at a terminal. Output is token-free JSON with verificationNumber, relayContacted and nextSteps. Interactive output also shows verification and next-step guidance. Short links request a connection; long invitations are saved locally. Importing does not authorize work. Suggested commands are not executed. --no-network refuses short links requiring relay access.\n--allow-private-relay permits loopback/private relay invitations for this import; blocked by default.'
           : ''),
     );
     return;

@@ -31,6 +31,7 @@ const captured = vi.hoisted(() => ({
   token: '',
   starts: 0,
   owners: [] as string[],
+  onStart: undefined as (() => Promise<void>) | undefined,
 }));
 vi.mock('../packages/runtime/dist/index.js', async (original) => {
   const runtime = await original<typeof import('../packages/runtime/src/index.js')>();
@@ -47,6 +48,7 @@ vi.mock('../packages/runtime/dist/index.js', async (original) => {
       }
       override async start() {
         captured.starts++;
+        await captured.onStart?.();
         return undefined;
       }
     },
@@ -55,7 +57,11 @@ vi.mock('../packages/runtime/dist/index.js', async (original) => {
 import { networkCommand } from '../cli/src/network.js';
 import { deliverInvite, parseInviteOutput } from '../cli/src/invite-output.js';
 import { acceptNextSteps } from '../cli/src/invite-guidance.js';
-import { resolveStoredIdentity, migrateWorkerIdentity } from '../packages/runtime/src/index.js';
+import {
+  resolveStoredIdentity,
+  migrateWorkerIdentity,
+  claimInviteLink,
+} from '../packages/runtime/src/index.js';
 
 let dir: string;
 const ttyDescriptors = [process.stdout, process.stderr].map((stream) =>
@@ -69,6 +75,7 @@ beforeEach(() => {
   captured.token = '';
   captured.starts = 0;
   captured.owners = [];
+  captured.onStart = undefined;
   vi.useFakeTimers();
   vi.setSystemTime(protocolTestNow('2026-01-01T00:00:00.000Z'));
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -142,6 +149,48 @@ it.each(['token', 'link'])(
   },
 );
 
+it.each([false, true])(
+  'updates worker share text after link renewal (fallback: %s)',
+  async (fallback) => {
+    for (const stream of [process.stdout, process.stderr])
+      Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+    const handler = createRelayFetchHandler();
+    let renewed = false;
+    const fetcher: typeof fetch = (input, init) => {
+      if (renewed && fallback && new URL(String(input)).pathname === '/v1/capabilities')
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      return handler(new Request(input, init));
+    };
+    let first = '';
+    captured.onStart = async () => {
+      first = stdout().trim();
+      await claimInviteLink(first, { fetch: fetcher });
+      renewed = true;
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(stdout().trim().split('\n')).toHaveLength(2));
+    };
+    await start(['--name', 'Alice', '--invite-ttl', '600'], 'link', fetcher);
+    const next = stdout().trim().split('\n')[1];
+    expect(next).not.toBe(first);
+    expect(next).toContain(fallback ? '/i#' : '/j#');
+    const messages = vi
+      .mocked(console.error)
+      .mock.calls.map(([value]) => String(value))
+      .filter((value) => value.includes('invites you'));
+    expect(messages).toHaveLength(2);
+    const event = vi
+      .mocked(console.error)
+      .mock.calls.map(([value]) => String(value))
+      .find((value) => value.startsWith('{') && value.includes('invite_refreshed'))!;
+    for (const line of messages[1].split('\n')) {
+      expect(line).toContain(next);
+      expect(line).toContain(JSON.parse(event).expiresAt);
+      expect(line).not.toContain(first);
+    }
+    expect(stderr().includes('INVITE_LINK_UNSUPPORTED_RELAY')).toBe(fallback);
+  },
+);
+
 it.each(['none', 'file'])(
   'does not leak human share text through worker %s output',
   async (kind) => {
@@ -181,7 +230,7 @@ it.each([false, true])(
       },
       false,
     );
-    const args = (migrated ? steps.startMigratedWorker : steps.startWorker).args;
+    const args = (migrated ? steps.startMigratedWorker : steps.startWorker).args!;
     const handler = createRelayFetchHandler();
     await networkCommand('worker', [...args.slice(1), '--contacts', join(dir, 'contacts.json')], {
       identityOptions,
