@@ -182,6 +182,9 @@ irm https://sealbridge.dev/install.ps1 | iex
 
 The installers in this source tree pin 0.10.3; the hosted installers change only after a separate deployment. Version 0.10.3 is published on npm. With Node 22 or newer you can also use `npm i -g sealbridge@0.10.3` or `npx sealbridge@0.10.3`. After install, run `sealbridge doctor`, and optionally `sealbridge demo`. The installers print PATH guidance. To uninstall, run `sh sites/install.sh --uninstall` or `./sites/install.ps1 -Uninstall` from a source checkout; for an npm global install, run `npm uninstall -g sealbridge`.
 
+For the optional prompt when running a saved installer script in a terminal, see
+[invitation import after installation](docs/installer-invites.md), including input limits and confirmation behavior.
+
 ### Run a worker locally
 
 From 0.7.0, mainline `sealbridge` requires `--allow-local-pc` for `--adapter claude|codex|command`, sandbox running on this PC, and `--on-receive`; 0.10.2 also requires it for local command `--notify`. Requester-only `delegate`, and an `openai` worker without local command hooks, do not need the flag.
