@@ -239,8 +239,7 @@ it.each(['linux', 'darwin', 'win32'] as const)(
         f.io,
         platform,
       );
-    if (platform === 'linux') expect(action).not.toThrow();
-    else expect(action).toThrow('QUARANTINE_INVALID');
+    expect(action).toThrow('QUARANTINE_INVALID');
     f.add(f.p.join(f.data, 'new', 'child'));
     expect(() =>
       checkHeldWorkspacePath(
@@ -252,6 +251,46 @@ it.each(['linux', 'darwin', 'win32'] as const)(
     ).toThrow('QUARANTINE_INVALID');
   },
 );
+
+it('compares missing components conservatively while preserving existing identities', () => {
+  const f = fixture('linux');
+  for (const [a, b] of [
+    ['New', 'new'],
+    ['New', 'new/child'],
+    ['New/child', 'new'],
+  ]) {
+    expect(() =>
+      checkHeldWorkspacePath(f.p.join(f.work, a), f.p.join(f.work, b), f.io, 'linux'),
+    ).toThrow('QUARANTINE_INVALID');
+  }
+  const upper = f.add(f.p.join(f.work, 'New'));
+  expect(() => checkHeldWorkspacePath(upper, f.p.join(f.work, 'new'), f.io, 'linux')).toThrow(
+    'QUARANTINE_INVALID',
+  );
+  expect(() => checkHeldWorkspacePath(f.p.join(f.work, 'new'), upper, f.io, 'linux')).toThrow(
+    'QUARANTINE_INVALID',
+  );
+  const lower = f.add(f.p.join(f.work, 'new'));
+  expect(() => checkHeldWorkspacePath(upper, lower, f.io, 'linux')).not.toThrow();
+  expect(() =>
+    checkHeldWorkspacePath(f.p.join(upper, 'child'), f.p.join(lower, 'child'), f.io, 'linux'),
+  ).not.toThrow();
+  expect(() =>
+    checkHeldWorkspacePath(
+      f.p.join(f.work, 'fresh'),
+      f.p.join(f.work, 'FRESH-other'),
+      f.io,
+      'linux',
+    ),
+  ).not.toThrow();
+});
+
+it('checks native first-use spelling without creating entries', () => {
+  expect(() => check(join(root, 'New'), join(root, 'new', 'child'))).toThrow('QUARANTINE_INVALID');
+  expect(() => check(join(root, 'new', 'child'), join(root, 'New'))).toThrow('QUARANTINE_INVALID');
+  expect(() => check(join(root, 'New'), join(root, 'new-other'))).not.toThrow();
+  expect(fs.readdirSync(root)).toEqual([]);
+});
 
 it('compares normalized remaining directory components', () => {
   const f = fixture('darwin');
@@ -278,7 +317,7 @@ it.each(['linux', 'darwin', 'win32'] as const)('checks resolved ancestry on %s',
   expect(() => checkHeldWorkspacePath(f.work, separate, f.io, platform)).not.toThrow();
 });
 
-it('accepts ordinary inputs with native volume resolution', () => {
+it('rejects unavailable native directory metadata', () => {
   const f = fixture('win32');
   const volume = '\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\';
   for (const input of [f.work, f.data]) {
@@ -287,7 +326,19 @@ it('accepts ordinary inputs with native volume resolution', () => {
     });
     f.entries.get(input)!.real = real;
   }
-  expect(() => checkHeldWorkspacePath(f.work, f.data, f.io, 'win32')).not.toThrow();
+  let unavailableReads = 0;
+  const io = {
+    ...f.io,
+    statSync: (path: string, options: { bigint: true }) => {
+      if (path === volume) {
+        unavailableReads++;
+        throw Object.assign(new Error('fixture'), { code: 'EISDIR' });
+      }
+      return f.io.statSync(path, options);
+    },
+  } as typeof fs;
+  expect(() => checkHeldWorkspacePath(f.work, f.data, io, 'win32')).toThrow('QUARANTINE_INVALID');
+  expect(unavailableReads).toBe(1);
 });
 
 it.each(['linux', 'darwin', 'win32'] as const)(

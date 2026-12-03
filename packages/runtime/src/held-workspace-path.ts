@@ -49,9 +49,18 @@ export function checkHeldWorkspacePath(
       : platform === 'win32'
         ? value.toLowerCase()
         : value;
-  const prefix = (a: string[], b: string[]): boolean =>
-    a.length <= b.length && a.every((part, index) => folded(part) === folded(b[index]));
-  const overlaps = (a: string[], b: string[]): boolean => prefix(a, b) || prefix(b, a);
+  type Ancestor = { dev: bigint; ino: bigint; tail: string[]; missing: number };
+  const prefix = (a: Ancestor, b: Ancestor): boolean =>
+    a.tail.length <= b.tail.length &&
+    a.tail.every((part, index) => {
+      const left = folded(part),
+        right = folded(b.tail[index]);
+      // Missing components have no identity yet; compare their spelling conservatively.
+      return index >= a.tail.length - a.missing || index >= b.tail.length - b.missing
+        ? left.toLowerCase() === right.toLowerCase()
+        : left === right;
+    });
+  const overlaps = (a: Ancestor, b: Ancestor): boolean => prefix(a, b) || prefix(b, a);
   const lexicalInside = (parent: string, child: string): boolean => {
     const rel = paths.relative(folded(parent), folded(child));
     return !rel || (!paths.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + paths.sep));
@@ -60,7 +69,6 @@ export function checkHeldWorkspacePath(
     child = input(directory);
   if (lexicalInside(parent, child) || lexicalInside(child, parent)) invalid();
 
-  type Ancestor = { dev: bigint; ino: bigint; tail: string[] };
   const inspect = (value: string): Ancestor[] => {
     let current = value;
     const tail: string[] = [];
@@ -89,7 +97,7 @@ export function checkHeldWorkspacePath(
           stat.ino === 0n
         )
           invalid();
-        result.push({ dev: stat.dev, ino: stat.ino, tail: [...suffix] });
+        result.push({ dev: stat.dev, ino: stat.ino, tail: [...suffix], missing: tail.length });
         const next = paths.dirname(cursor);
         if (next === cursor) break;
         suffix.unshift(paths.basename(cursor));
@@ -108,7 +116,7 @@ export function checkHeldWorkspacePath(
     const directoryAncestors = inspect(child);
     for (const a of workspaceAncestors)
       for (const b of directoryAncestors)
-        if (a.dev === b.dev && a.ino === b.ino && overlaps(a.tail, b.tail)) invalid();
+        if (a.dev === b.dev && a.ino === b.ino && overlaps(a, b)) invalid();
   } catch {
     invalid();
   }
