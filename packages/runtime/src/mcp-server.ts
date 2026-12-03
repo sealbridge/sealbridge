@@ -329,6 +329,7 @@ export class AcpMcpServer {
             'IDENTITY_INVALID',
             'IDENTITY_UNREADABLE',
             'IDENTITY_BUSY',
+            'APP_CONFIG_BUSY',
             'KEY_STORE_CONFLICT',
             'KEY_STORE_SELECTION_REQUIRED',
           ].includes(error.message)

@@ -8,6 +8,9 @@ import { ProtocolPeerStore } from '../packages/runtime/src/protocol-peer-store.j
 import { HeldRequestStore } from '../packages/runtime/src/held-request-store.js';
 import { DeliveryStore } from '../packages/runtime/src/delivery-store.js';
 import { readPrivateFile } from '../packages/runtime-local/src/local-identity.js';
+import * as localIdentity from '../packages/runtime/src/local-identity.js';
+import { PasskeyApprovalBroker } from '../packages/runtime/src/passkey-approval.js';
+import { AcpMcpServer } from '../packages/runtime/src/mcp-server.js';
 import {
   readApplicationConfig,
   setApplicationKeyStore,
@@ -182,6 +185,51 @@ it('reports malformed config after a retry as INVALID, not BUSY', () => {
   expect(mock.counts().opened).toBe(2);
 });
 describe('dependent store error propagation', () => {
+  it('preserves config contention during MCP delivery startup and keeps tools available', async () => {
+    const f = fixture(),
+      mock = snapshots(f.path, Infinity),
+      onError = vi.fn();
+    const server = new AcpMcpServer({
+      identityOptions: { ...f.options, fs: mock.io },
+      deliveryOptions: {
+        onError,
+        resolveTransport: () => {
+          throw new Error('UNEXPECTED_TRANSPORT');
+        },
+      },
+    });
+    try {
+      await server.startDelivery();
+      expect(onError).toHaveBeenCalledExactlyOnceWith(new Error('APP_CONFIG_BUSY'));
+      const response = await server.handle({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: {},
+      });
+      expect(response).toHaveProperty('result.tools');
+    } finally {
+      server.stopDelivery();
+    }
+  });
+  it('preserves passkey snapshot contention separately from invalid state', () => {
+    const f = fixture();
+    const broker = new PasskeyApprovalBroker(generateKeyPair(), {
+      ...f.options,
+      relay: 'https://relay.example',
+    });
+    const path = join(broker.directory, 'registry.json');
+    fs.writeFileSync(path, '{', { mode: 0o600 });
+    const mock = snapshots(path, Infinity);
+    const read = localIdentity.readPrivateFile;
+    const spy = vi
+      .spyOn(localIdentity, 'readPrivateFile')
+      .mockImplementation((file, _io, limit, platform) => read(file, mock.io, limit, platform));
+    expect(() => broker.listCredentials()).toThrow('PASSKEY_STATE_BUSY');
+    expect(mock.counts()).toEqual({ opened: 4, closed: 4, reads: 0 });
+    spy.mockRestore();
+    expect(() => broker.listCredentials()).toThrow('PASSKEY_STATE_INVALID');
+  });
   it.each(['invite', 'protocol', 'held', 'delivery'] as const)(
     'preserves %s contention separately from invalid bytes',
     (kind) => {
@@ -219,6 +267,36 @@ describe('dependent store error propagation', () => {
   );
 });
 describe.skipIf(process.platform !== 'win32')('Windows config publication', () => {
+  it('bounds persistent EBUSY to eight total attempts and preserves the original setting', () => {
+    const f = fixture();
+    const renameSync = vi.fn(() => {
+      throw Object.assign(new Error(), { code: 'EBUSY' });
+    });
+    expect(() =>
+      setApplicationKeyStore('keychain', { ...f.options, fs: { ...fs, renameSync } }),
+    ).toThrow('APP_CONFIG_BUSY');
+    expect(renameSync).toHaveBeenCalledTimes(8);
+    expect(readApplicationConfig(f.options).keyStore).toBe('file');
+    expect(fs.readdirSync(f.root)).toEqual(['config.json']);
+  });
+  it.each(['before pause', 'after pause'])(
+    'stops publication at the 100 ms deadline %s',
+    (phase) => {
+      const f = fixture();
+      const renameSync = vi.fn(() => {
+        const clock = vi.mocked(performance.now);
+        if (phase === 'before pause') clock.mockReturnValue(100);
+        else clock.mockReturnValueOnce(99).mockReturnValue(100);
+        throw Object.assign(new Error(), { code: 'EBUSY' });
+      });
+      expect(() =>
+        setApplicationKeyStore('keychain', { ...f.options, fs: { ...fs, renameSync } }),
+      ).toThrow('APP_CONFIG_BUSY');
+      expect(renameSync).toHaveBeenCalledTimes(1);
+      expect(readApplicationConfig(f.options).keyStore).toBe('file');
+      expect(fs.readdirSync(f.root)).toEqual(['config.json']);
+    },
+  );
   it.each(['EPERM', 'EACCES', 'EBUSY'])('retries transient %s', (code) => {
     const f = fixture();
     let attempts = 0;
@@ -270,5 +348,20 @@ describe.skipIf(process.platform !== 'win32')('Windows config publication', () =
     );
     expect(attempts).toBe(1);
     expect(readApplicationConfig(f.options).relays).toEqual(['https://new.example']);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('non-Windows config publication', () => {
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('does not retry rename %s', (code) => {
+    const f = fixture();
+    const renameSync = vi.fn(() => {
+      throw Object.assign(new Error(), { code });
+    });
+    expect(() =>
+      setApplicationKeyStore('keychain', { ...f.options, fs: { ...fs, renameSync } }),
+    ).toThrow('APP_CONFIG_UNWRITABLE');
+    expect(renameSync).toHaveBeenCalledTimes(1);
+    expect(readApplicationConfig(f.options).keyStore).toBe('file');
+    expect(fs.readdirSync(f.root)).toEqual(['config.json']);
   });
 });

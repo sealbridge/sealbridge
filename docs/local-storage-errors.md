@@ -20,7 +20,8 @@ missing file. Inspect permissions and the relevant file without replacing keys
 or granting broader access.
 
 On Windows, configuration publication retries rename refusals `EPERM`, `EACCES`
-and `EBUSY` at most eight times within a 100 ms retry window. Each attempt checks
+and `EBUSY` with at most eight total attempts (one initial attempt and up to seven
+retries) within a 100 ms retry window. Each attempt checks
 that the configuration is still valid and unchanged. Persistent `EPERM` or
 `EACCES` reports `APP_CONFIG_UNWRITABLE`; persistent `EBUSY` reports
 `APP_CONFIG_BUSY`. A permission refusal cannot reliably distinguish a temporary
