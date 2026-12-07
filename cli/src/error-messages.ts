@@ -5,6 +5,22 @@ import { LOCAL_DISTRIBUTION } from './distribution.js';
 import { LOCAL_PC_DISABLED_JA, LOCAL_PC_MIGRATION_JA } from './local-pc.js';
 const reasons: [RegExp, string][] = [
   [
+    /\b(APP_CONFIG|IDENTITY|INVITE_STORE|PROTOCOL_STORE|QUARANTINE|PASSKEY_STATE)_BUSY\b/,
+    'ローカルファイルの読み取り・書き込みが競合しています。更新の完了を待って操作をやり直してください。このエラーだけを根拠にロック・設定・鍵を削除しないでください。タスクは自動再送されません。',
+  ],
+  [
+    /\b(APP_CONFIG|IDENTITY|INVITE_STORE|PROTOCOL_STORE|QUARANTINE|OUTBOX_STORE|PASSKEY_STATE)_INVALID\b/,
+    'ローカルファイルの内容・署名または安全性を検証できません。保存内容とアクセス権を確認してください。競合としての自動再試行や鍵の作り直しは行いません。',
+  ],
+  [
+    /\bAPP_CONFIG_UNWRITABLE\b/,
+    '設定を保存できません。実行アカウントの書き込み権限とファイルを開いているプログラムを確認してください。Windows の一時的な共有制限に対する再試行には上限があります。',
+  ],
+  [
+    /\b(APP_CONFIG|IDENTITY)_UNREADABLE\b/,
+    'ローカルファイルを読み取れません。アクセス権とファイルを使用中のプログラムを確認してください。ファイルが存在しないことや破損を意味するものではありません。',
+  ],
+  [
     /INTAKE_STORE_BUSY/,
     '受付ストアの読み取り・書き込みが競合しています。別のプロセスによる置き換えや更新が終わってから、操作をやり直してください。タスクは自動再送されません。',
   ],
@@ -206,6 +222,22 @@ const reasons: [RegExp, string][] = [
 ];
 
 const nextSteps: [RegExp, string][] = [
+  [
+    /\b(APP_CONFIG|IDENTITY|INVITE_STORE|PROTOCOL_STORE|QUARANTINE|PASSKEY_STATE)_BUSY\b/,
+    'A local file is busy with a concurrent read or write. Retry the operation after the update finishes. Do not delete locks, settings or keys based on this error alone. Tasks are not resent automatically.',
+  ],
+  [
+    /\b(APP_CONFIG|IDENTITY|INVITE_STORE|PROTOCOL_STORE|QUARANTINE|OUTBOX_STORE|PASSKEY_STATE)_INVALID\b/,
+    'The local file contents, signature or safety could not be validated. Check stored contents and access permissions. This is not automatically retried as contention and keys are not recreated.',
+  ],
+  [
+    /\bAPP_CONFIG_UNWRITABLE\b/,
+    'The configuration could not be saved. Check the account write permissions and programs holding the file open. Retries for temporary Windows sharing restrictions are bounded.',
+  ],
+  [
+    /\b(APP_CONFIG|IDENTITY)_UNREADABLE\b/,
+    'The local file could not be read. Check access permissions and programs using it. This does not mean the file is absent or corrupt.',
+  ],
   [
     /INTAKE_STORE_BUSY/,
     'The intake store is busy with a concurrent read or write. Try the operation again after the other process finishes replacing or updating it. Tasks are not resent automatically.',

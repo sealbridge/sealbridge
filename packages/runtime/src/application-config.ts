@@ -10,6 +10,7 @@ import {
   checkPrivateStat,
   inspectPrivateDirectory,
   ensurePrivateDirectory,
+  readPrivateFile,
 } from './local-identity.js';
 import type { DataRootOptions } from './local-identity.js';
 import { DEFAULT_PUBLIC_RELAY, normalizeRelayUrl } from './relay-selection.js';
@@ -30,12 +31,6 @@ export interface ApplicationConfigOptions extends DataRootOptions {
 const MAX_CONFIG_BYTES = 64 * 1024;
 const failure = (code: string) => new Error(code);
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
-// Keep public reads fail-closed; only the bounded writer wait may retry a new snapshot.
-class ConfigSnapshotChangedError extends Error {
-  constructor() {
-    super('APP_CONFIG_INVALID');
-  }
-}
 
 /** Validate every candidate without DNS or network requests. */
 export function validateApplicationConfig(
@@ -98,39 +93,24 @@ function readConfig(options: ApplicationConfigOptions): {
   raw?: string;
 } {
   const { root, path, platform, io } = location(options);
-  let fd: number | undefined;
   let observed = false;
   let raw: string;
   try {
     checkPrivatePath(path, io, platform);
-    const before = io.lstatSync(path);
+    const before = io.lstatSync(path, { bigint: true });
     observed = true;
     // An installer-only data root need not have private-file permissions yet.
     // Apply the directory policy only when a config file is actually present.
     inspectPrivateDirectory(root, io, platform);
     checkPrivateStat(before);
-    fd = io.openSync(
-      path,
-      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
-    );
-    const stat = io.fstatSync(fd);
-    checkPrivateStat(stat);
-    // A cooperating writer publishes by rename. Reject this snapshot and let
-    // bounded key-store polling validate a fresh one rather than call it corrupt.
-    if (stat.dev !== before.dev || stat.ino !== before.ino) throw new ConfigSnapshotChangedError();
-    const bytes = Buffer.alloc(MAX_CONFIG_BYTES + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const count = io.readSync(fd, bytes, length, bytes.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    if (length > MAX_CONFIG_BYTES) throw failure('APP_CONFIG_INVALID');
-    raw = bytes.subarray(0, length).toString('utf8');
+    const contents = readPrivateFile(path, io, MAX_CONFIG_BYTES, platform);
+    if (contents === undefined) throw failure('APP_CONFIG_UNREADABLE');
+    raw = contents;
   } catch (error) {
     if (!observed && errno(error) === 'ENOENT')
       return { config: { version: 1, relays: [DEFAULT_PUBLIC_RELAY] } };
-    if (error instanceof ConfigSnapshotChangedError) throw error;
+    if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+      throw failure('APP_CONFIG_BUSY');
     if (
       error instanceof Error &&
       (['IDENTITY_INVALID', 'APP_CONFIG_INVALID'].includes(error.message) ||
@@ -138,8 +118,6 @@ function readConfig(options: ApplicationConfigOptions): {
     )
       throw failure('APP_CONFIG_INVALID');
     throw failure('APP_CONFIG_UNREADABLE');
-  } finally {
-    if (fd !== undefined) io.closeSync(fd);
   }
   let value: unknown;
   try {
@@ -175,8 +153,8 @@ function peekConfig(options: ApplicationConfigOptions): ApplicationConfig | unde
     return readConfig(options).config;
   } catch (error) {
     if (
-      error instanceof ConfigSnapshotChangedError ||
-      (error instanceof Error && error.message === 'APP_CONFIG_UNREADABLE')
+      error instanceof Error &&
+      ['APP_CONFIG_BUSY', 'APP_CONFIG_UNREADABLE'].includes(error.message)
     )
       return undefined;
     throw error;
@@ -255,8 +233,28 @@ function commitApplicationSetting(
     io.fsyncSync(fd);
     io.closeSync(fd);
     fd = undefined;
-    if (readConfig(options).raw !== before.raw) throw failure('APP_CONFIG_BUSY');
-    io.renameSync(temporary, path);
+    const deadline = performance.now() + 100;
+    for (let attempt = 0; ; attempt++) {
+      // Revalidate every attempt, including after a sharing refusal, and reject
+      // an observed newer setting or newly unsafe path before publication.
+      if (readConfig(options).raw !== before.raw) throw failure('APP_CONFIG_BUSY');
+      try {
+        io.renameSync(temporary, path);
+        break;
+      } catch (error) {
+        const code = errno(error);
+        if (platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error;
+        if (attempt >= 7 || performance.now() >= deadline) {
+          if (code === 'EBUSY') throw failure('APP_CONFIG_BUSY');
+          throw error;
+        }
+        pause(10);
+        if (performance.now() >= deadline) {
+          if (code === 'EBUSY') throw failure('APP_CONFIG_BUSY');
+          throw error;
+        }
+      }
+    }
     created = false;
     return config;
   } catch (error) {

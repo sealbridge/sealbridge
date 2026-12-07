@@ -438,6 +438,8 @@ class DeliveryStoreImplementation {
       return r;
     } catch (error) {
       this.forget(path);
+      if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+        throw deliveryError('OUTBOX_STORE_BUSY');
       // NTFS sharing refusals can leave a signed record unchanged. Preserve the
       // distinction from malformed bytes so only I/O contention gets retried.
       if (
@@ -456,7 +458,13 @@ class DeliveryStoreImplementation {
         return r ? [r] : [];
       } catch (error) {
         if (!onError) throw error;
-        onError(deliveryError('OUTBOX_STORE_INVALID'));
+        onError(
+          deliveryError(
+            error instanceof Error && error.message === 'OUTBOX_STORE_BUSY'
+              ? 'OUTBOX_STORE_BUSY'
+              : 'OUTBOX_STORE_INVALID',
+          ),
+        );
         return [];
       }
     });
