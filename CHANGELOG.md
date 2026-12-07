@@ -8,6 +8,16 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 - Bound retries for concurrent private-file reads and Windows application-setting publication, preserving distinct busy, invalid and permission-error outcomes. (#357)
 
+## [0.10.4] - 2026-12-07
+
+### Security
+
+- Render peer-provided CLI and approval values as literal text while preserving JSON data. ([GHSA-c264-639j-8qhx](https://github.com/sealbridge/sealbridge/security/advisories/GHSA-c264-639j-8qhx))
+
+### Changed
+
+- Signature checks in the CLI and SDK now require a well-formed signer identity.
+
 ## [0.10.3] - 2026-12-02
 
 ### Fixed

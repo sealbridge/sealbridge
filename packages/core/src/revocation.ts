@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
-import { digest, signPayload, verifySigned } from './crypto.js';
+import { digest, resolveDid, signPayload, verifySigned } from './crypto.js';
 import { parseAndVerifyInviteToken } from './discovery.js';
 import type { KeyPair, Signed } from './types.js';
 
@@ -95,9 +95,10 @@ export function verifyRevocationNotice(
 ): boolean {
   try {
     const payload = notice.payload;
+    if (expectedIssuer !== undefined) resolveDid(expectedIssuer);
     return (
       verifySigned(notice, payload.issuerDid) &&
-      (!expectedIssuer || payload.issuerDid === expectedIssuer) &&
+      (expectedIssuer === undefined || payload.issuerDid === expectedIssuer) &&
       payload.type === 'RevocationNotice' &&
       (payload.targetType === 'invite' || payload.targetType === 'capability') &&
       typeof payload.revocationId === 'string' &&

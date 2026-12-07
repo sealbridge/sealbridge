@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import { localConnectionKeys, localConnections } from './connection-target.js';
 import { ConnectionAliases } from '@acp/runtime';
@@ -55,7 +56,7 @@ export function connectionHumanReview(
     kind: 'human',
     review: (context) =>
       confirmOwner(
-        JSON.stringify({
+        literalJson({
           reason: context.reason,
           localRole: role,
           localOwnerDid: context.localOwnerDid,
@@ -164,7 +165,7 @@ export async function connectionsCommand(
     if (action === 'list') {
       const primary = (await inspectStoredIdentity(role, identityOptions)).key;
       output(
-        JSON.stringify({
+        literalJson({
           ...(primary ? { localOwnerDid: primary.did } : {}),
           role,
           scope: flags.has('--role') || flags.has('--key') ? role : 'all',
@@ -190,7 +191,7 @@ export async function connectionsCommand(
       });
       store.setConnectionAcceptance(selected.peerOwnerDid, acceptance);
       output(
-        JSON.stringify({ localOwnerDid: key.did, peerOwnerDid: selected.peerOwnerDid, acceptance }),
+        literalJson({ localOwnerDid: key.did, peerOwnerDid: selected.peerOwnerDid, acceptance }),
       );
       return;
     }
@@ -202,7 +203,7 @@ export async function connectionsCommand(
       connections.filter((c) => c.localOwnerDid === key.did),
     );
     output(
-      JSON.stringify({
+      literalJson({
         localOwnerDid: key.did,
         peerOwnerDid: selected.peerOwnerDid,
         alias: ids[1],
@@ -219,7 +220,7 @@ export async function connectionsCommand(
   if (!key && needsSavedRelay) throw new Error('RELAY_REQUIRED');
   if (!key) {
     output(
-      JSON.stringify(
+      literalJson(
         action === 'status'
           ? { role, status: 'none', state: 'none' }
           : reviewAction
@@ -262,7 +263,7 @@ export async function connectionsCommand(
       throw new Error('CONNECTION_TARGET_CONFLICT');
     if (!ids[0].startsWith('did:') && !saved && !named[0]) throw new Error('INVITE_NOT_FOUND');
     output(
-      JSON.stringify({
+      literalJson({
         localOwnerDid: key.did,
         role,
         ...(saved ? { workerRef: saved.workerRef, alias: saved.alias } : {}),
@@ -280,7 +281,7 @@ export async function connectionsCommand(
   const delivery = attachHeldDeliveryStatus(key, review, identityOptions, store, options.now);
   if (action === 'prior-approved') {
     output(
-      JSON.stringify({
+      literalJson({
         localOwnerDid: key.did,
         role,
         priorApprovedPeers: store.listPriorApprovedPeers(),
@@ -338,14 +339,14 @@ export async function connectionsCommand(
       );
     const requests = queues.flatMap((queue) => queue.list());
     if (action === 'review-list') {
-      output(JSON.stringify({ localOwnerDid: key.did, role, requests }));
+      output(literalJson({ localOwnerDid: key.did, role, requests }));
       return;
     }
     const selected = requests.find((r) => r.id === ids[0] || r.requestId === ids[0]);
     if (!selected) throw new Error('CONNECTION_NOT_PENDING');
     if (
       !(await confirmOwner(
-        JSON.stringify({
+        literalJson({
           action,
           role,
           ...selected,
@@ -358,11 +359,11 @@ export async function connectionsCommand(
       ))
     )
       throw new Error('APPROVAL_REJECTED');
-    if (action === 'review-approve') output(JSON.stringify(await queues[0].approve(selected.id)));
+    if (action === 'review-approve') output(literalJson(await queues[0].approve(selected.id)));
     else {
       queues[0].reject(selected.id);
       output(
-        JSON.stringify({
+        literalJson({
           peerOwnerDid: selected.peerOwnerDid,
           state: store.connectionState(selected.peerOwnerDid),
         }),
@@ -374,7 +375,7 @@ export async function connectionsCommand(
     const peerOwnerDid = store.connectionWithdrawalTarget(ids[0]);
     if (
       !(await confirmOwner(
-        JSON.stringify({
+        literalJson({
           action,
           role,
           localOwnerDid: key.did,
@@ -386,7 +387,7 @@ export async function connectionsCommand(
     )
       throw new Error('APPROVAL_REJECTED');
     store.withdrawConnection(peerOwnerDid, ids[0]);
-    output(JSON.stringify({ peerOwnerDid, state: store.connectionState(peerOwnerDid) }));
+    output(literalJson({ peerOwnerDid, state: store.connectionState(peerOwnerDid) }));
     return;
   }
   const connection = store
@@ -400,7 +401,7 @@ export async function connectionsCommand(
   if (['reject', 'disconnect', 'block', 'unblock'].includes(action)) {
     if (
       !(await confirmOwner(
-        JSON.stringify({
+        literalJson({
           action,
           role,
           localOwnerDid: key.did,
@@ -414,7 +415,7 @@ export async function connectionsCommand(
     if (action === 'reject') store.rejectConnection(peer);
     else store[action as 'disconnect' | 'block' | 'unblock'](peer);
     if (action === 'block' || action === 'reject') review.discardPeer(peer);
-    output(JSON.stringify({ peerOwnerDid: peer, state: store.connectionState(peer) }));
+    output(literalJson({ peerOwnerDid: peer, state: store.connectionState(peer) }));
     return;
   }
   let token: string | undefined,
@@ -463,7 +464,7 @@ export async function connectionsCommand(
       existing?.state === 'connected' ||
       (existing && 'outgoing' in existing && existing.outgoing && !expired)
     ) {
-      output(JSON.stringify({ peerOwnerDid: to, state: existing.state }));
+      output(literalJson({ peerOwnerDid: to, state: existing.state }));
       return;
     }
     if (expired)
@@ -502,7 +503,7 @@ export async function connectionsCommand(
     humanReview: connectionHumanReview(options.review, role),
     now: options.now,
     allowPrivateRelay: flags.has('--allow-private-relay'),
-    onConnectionEvent: (event) => output(JSON.stringify(event)),
+    onConnectionEvent: (event) => output(literalJson(event)),
   });
   if (action === 'sync') {
     const controller = new AbortController(),
@@ -522,7 +523,7 @@ export async function connectionsCommand(
       .list()
       .find((r) => r.kind === 'connection' && (r.requestId === ids[0] || r.id === ids[0]));
     if (!held) throw new Error('INSPECTION_INCOMPLETE');
-    output(JSON.stringify(await router.approve(review.store.read(held.id)!.envelope)));
+    output(literalJson(await router.approve(review.store.read(held.id)!.envelope)));
     return;
   }
   const result = await router.service.request({
@@ -531,5 +532,5 @@ export async function connectionsCommand(
     inviteToken: token,
     replaceExpired,
   });
-  output(JSON.stringify({ ...result, ...router.inviteNaming(to) }));
+  output(literalJson({ ...result, ...router.inviteNaming(to) }));
 }
