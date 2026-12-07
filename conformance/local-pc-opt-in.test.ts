@@ -12,7 +12,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateKeyPair, verifySigned } from '../packages/core/src/index.js';
+import { generateKeyPair, verifySignedIntegrity } from '../packages/core/src/index.js';
 import type { WorkerNodeOptions } from '../packages/runtime/src/session.js';
 
 const captured = vi.hoisted(() => ({
@@ -247,7 +247,7 @@ it.each(['sandbox', 'command', 'claude', 'codex', 'openai'])(
       .map((line) => JSON.parse(line));
     expect(records).toHaveLength(2);
     for (const record of records) {
-      expect(verifySigned(record)).toBe(true);
+      expect(verifySignedIntegrity(record)).toBe(true);
       expect(record.payload).toMatchObject({
         event: 'LOCAL_PC_OPT_IN',
         workerDid: captured.options!.owner.did,
@@ -537,7 +537,7 @@ it('local distribution requires a TTY, persists consent, revokes it, and shares 
       .map((line) => JSON.parse(line));
     expect(records).toHaveLength(2);
     for (const record of records) {
-      expect(verifySigned(record)).toBe(true);
+      expect(verifySignedIntegrity(record)).toBe(true);
       expect(record.payload).toMatchObject({
         event: 'LOCAL_PC_OPT_IN',
         isolationPhase: 'startup_plan',

@@ -840,7 +840,7 @@ it.each([false, true])(
         },
       });
       expect(failed.connectionRecorded).toBeUndefined();
-      expect(capture.stderr).toContain(failed.connectionRecordWarning.message);
+      expect(capture.stderr).toContain(JSON.stringify(failed.connectionRecordWarning.message));
       expect(capture.stderr).toContain('接続を記録できませんでした');
       expect(capture.stderr).toContain('Re-run delegate or use TTY/MCP');
       expect(JSON.parse(await cli(b, ['connections', 'list'])).connections).toEqual([]);

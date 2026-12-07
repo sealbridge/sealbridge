@@ -1,5 +1,6 @@
-import { connectInvite, claimInviteLink } from '@acp/runtime';
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
+import { connectInvite, claimInviteLink } from '@acp/runtime';
 import { cliName } from './distribution.js';
 import { digest, parseAndVerifyInviteToken, inviteLinkVerificationNumber } from '@acp/core';
 import { createInterface } from 'node:readline';
@@ -118,7 +119,7 @@ export async function acceptCommand(
     const owner = (await inspectStoredIdentity('requester', options)).key;
     const store = owner ? await InviteStore.open(owner, options) : undefined;
     console.log(
-      JSON.stringify(
+      literalJson(
         args[0] === 'list'
           ? { invites: store?.list() ?? [] }
           : { removed: store?.remove(args[1]) ?? false },
@@ -157,7 +158,7 @@ export async function acceptCommand(
     const token = shortLink ? await claimInviteLink(link!, { ...options, relayPolicy }) : link!;
     const owner = await resolveStoredIdentity('requester', options);
     const result = await connectInvite(token, owner, { ...options, alias, relayPolicy });
-    console.log(JSON.stringify({ ...result, relayContacted: true }));
+    console.log(literalJson({ ...result, relayContacted: true }));
     return;
   }
   const invite = parseAndVerifyInviteToken(link!, options.now?.() ?? Date.now(), relayPolicy);
@@ -166,5 +167,5 @@ export async function acceptCommand(
   const result = await (
     await InviteStore.open(owner, { ...options, relayPolicy })
   ).import(link!, alias);
-  console.log(JSON.stringify({ ...result, verificationNumber, relayContacted: shortLink }));
+  console.log(literalJson({ ...result, verificationNumber, relayContacted: shortLink }));
 }

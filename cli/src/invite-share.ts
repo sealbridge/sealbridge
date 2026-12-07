@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import { readFileSync, writeFileSync, mkdirSync, lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -13,6 +14,7 @@ import {
   parseAndVerifyInviteToken,
   signPayload,
   verifySigned,
+  resolveDid,
 } from '@acp/core';
 import type { Invite, KeyPair, Signed } from '@acp/core';
 import { LiveProtocol } from '@acp/runtime';
@@ -184,6 +186,26 @@ interface ReissueRequest {
   issuerDid: string;
   createdAt: string;
 }
+/** Validate the requester before rendering or acting on a re-issue request. */
+export function verifyReissueRequest(
+  value: Signed<ReissueRequest>,
+  issuerDid: string,
+  now = Date.now(),
+): boolean {
+  try {
+    resolveDid(issuerDid);
+    resolveDid(value.payload.requesterDid);
+    return (
+      verifySigned(value, value.payload.requesterDid) &&
+      value.payload.type === 'InviteReissueRequest' &&
+      value.payload.issuerDid === issuerDid &&
+      Number.isFinite(Date.parse(value.payload.createdAt)) &&
+      Math.abs(now - Date.parse(value.payload.createdAt)) <= 86400000
+    );
+  } catch {
+    return false;
+  }
+}
 async function confirm(message: string): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
@@ -279,7 +301,7 @@ export async function inviteShareCommand(
       Math.min(Date.parse(p.expiresAt), Date.parse(p.agentCard.payload.expiresAt)),
     ).toISOString();
     console.log(
-      JSON.stringify({
+      literalJson({
         name: p.agentCard.payload.name,
         ownerDid: p.ownerDid,
         agentDid: p.agentDid,
@@ -318,14 +340,7 @@ export async function inviteShareCommand(
     const key = (await commandIdentity('worker', flags.get('--key'), identityOptions))!;
     if (flags.has('--request')) {
       const r = JSON.parse(readFileSync(need('request'), 'utf8')) as Signed<ReissueRequest>;
-      if (
-        !verifySigned(r, r.payload.requesterDid) ||
-        r.payload.type !== 'InviteReissueRequest' ||
-        r.payload.issuerDid !== key.did ||
-        !Number.isFinite(Date.parse(r.payload.createdAt)) ||
-        Math.abs(Date.now() - Date.parse(r.payload.createdAt)) > 86400000
-      )
-        throw new Error('INVALID_REISSUE_REQUEST');
+      if (!verifyReissueRequest(r, key.did)) throw new Error('INVALID_REISSUE_REQUEST');
       await confirm('Approve re-issue requested by ' + r.payload.requesterDid + '?');
     } else await confirm('Approve a fresh 24-hour invite for the same identity?');
     const agentKey = flags.has('--agent-key')

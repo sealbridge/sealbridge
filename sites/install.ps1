@@ -5,7 +5,7 @@ $acceptFromFile = ![string]::IsNullOrEmpty($PSCommandPath) -and !$MyInvocation.E
 $root = Join-Path $env:LOCALAPPDATA 'Sealbridge'
 $nodeVersion = '22.22.0'
 if ($PackageName -notin @('sealbridge', 'sealbridge-local')) { throw 'Choose sealbridge or sealbridge-local.' }
-$package = if ($PackageName -eq 'sealbridge-local') { 'sealbridge-local@0.10.3' } else { 'sealbridge@0.10.3' }
+$package = if ($PackageName -eq 'sealbridge-local') { 'sealbridge-local@0.10.4' } else { 'sealbridge@0.10.4' }
 $nodeDir = Join-Path $root 'node'
 $npmDir = Join-Path $root 'npm'
 
@@ -253,7 +253,7 @@ try {
     }
     & $runtime.Path $selection.Npm install --global --prefix $npmDir --ignore-scripts --no-audit --no-fund $package
     if ($LASTEXITCODE -ne 0) {
-        if ($PackageName -eq 'sealbridge-local') { throw 'Failed to fetch sealbridge-local 0.10.3 from npm. Check npm availability and retry.' }
+        if ($PackageName -eq 'sealbridge-local') { throw 'Failed to fetch sealbridge-local 0.10.4 from npm. Check npm availability and retry.' }
         throw 'npm installation failed.'
     }
     # Pin the Windows shims to the selected Node without replacing any existing

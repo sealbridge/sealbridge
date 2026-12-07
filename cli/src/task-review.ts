@@ -9,17 +9,8 @@ import {
 import type { HeldContentReviewProvider } from '@acp/runtime';
 export { taskContent } from '@acp/runtime';
 
-/** JSON is literal owner-facing data. Escape format controls as well as terminal controls. */
-export function literalText(value: unknown): string {
-  return JSON.stringify(value, null, 2).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
-    c === '\n'
-      ? c
-      : c
-          .split('')
-          .map((unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'))
-          .join(''),
-  );
-}
+import { literalText } from './literal-output.js';
+export { literalText } from './literal-output.js';
 
 /** Completion means validated content was rendered, never that execution was authorized. */
 export function cliTaskInspection(

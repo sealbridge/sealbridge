@@ -9,6 +9,7 @@ import {
   resolveDid,
   signPayload,
   verifySigned,
+  verifySignedIntegrity,
   createCapability,
   verifyCapabilityChain,
   CapabilityGuard,
@@ -60,7 +61,7 @@ describe('JCS / Ed25519 / did:key conformance', () => {
     it('reproduces canonical bytes, hash and signature vector ' + i, () => {
       expect(canonicalize(v.input)).toBe(v.canonical);
       expect(digest(v.input)).toBe(v.digest);
-      expect(verifySigned(v.signed)).toBe(true);
+      expect(verifySignedIntegrity(v.signed)).toBe(true);
       const privateKey = createPrivateKey({
         key: Buffer.from('302e020100300506032b657004220420' + vectors.seedHex, 'hex'),
         type: 'pkcs8',
@@ -101,10 +102,10 @@ describe('JCS / Ed25519 / did:key conformance', () => {
     expect(verifySigned(signed, bob.did)).toBe(false);
     const bad = structuredClone(signed);
     bad.payload.value++;
-    expect(verifySigned(bad)).toBe(false);
+    expect(verifySignedIntegrity(bad)).toBe(false);
     const time = structuredClone(signed);
     time.signature.signedAt = '2027-01-01T00:00:00Z';
-    expect(verifySigned(time)).toBe(false);
+    expect(verifySignedIntegrity(time)).toBe(false);
   });
   it('signs outer envelope routing metadata', () => {
     const e = signEnvelope(

@@ -533,7 +533,7 @@ export class AcpMcpServer {
       return {
         protocolVersion: version,
         capabilities: { tools: { listChanged: false }, logging: {} },
-        serverInfo: { name: 'sealbridge-mcp-server', version: '0.10.3' },
+        serverInfo: { name: 'sealbridge-mcp-server', version: '0.10.4' },
         instructions: SERVER_INSTRUCTIONS,
       };
     }
