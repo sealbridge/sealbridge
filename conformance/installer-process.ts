@@ -84,7 +84,7 @@ export function runProcess(
         ? setTimeout(expire, timeout)
         : setTimeout(
             () => expire('shell startup'),
-            timeout.startupMs - (performance.now() - launchedAt),
+            Math.max(0, timeout.startupMs - (performance.now() - launchedAt)),
           );
     child.once('exit', (code, signal) => {
       timeline.record('exit', child.pid, code, signal);
