@@ -133,7 +133,17 @@ export function signPayload<T>(
   if (!verifySigned(result, key.did)) throw new Error('KEY_DID_MISMATCH');
   return result;
 }
-export function verifySigned<T>(value: Signed<T>, expectedDid?: string): boolean {
+/** Verify both cryptographic integrity and the caller's required signer binding. */
+export function verifySigned<T>(value: Signed<T>, expectedDid: string): boolean {
+  try {
+    resolveDid(expectedDid);
+    return value.signature.signerDid === expectedDid && verifySignedIntegrity(value);
+  } catch {
+    return false;
+  }
+}
+/** Cryptographic integrity only. Callers must separately establish signer authority. */
+export function verifySignedIntegrity<T>(value: Signed<T>): boolean {
   try {
     const { signature, ...metadata } = value.signature;
     if (!/^ed25519:[A-Za-z0-9_-]{86}$/.test(signature)) return false;
@@ -146,7 +156,6 @@ export function verifySigned<T>(value: Signed<T>, expectedDid?: string): boolean
       .replace(/=+$/, '');
     if (decoded.length !== 64 || canonical !== encoded) return false;
     return (
-      (!expectedDid || metadata.signerDid === expectedDid) &&
       metadata.canonicalization === 'RFC8785-JCS' &&
       Number.isFinite(Date.parse(metadata.signedAt)) &&
       metadata.payloadDigest === digest(value.payload) &&
@@ -164,7 +173,7 @@ export function verifySigned<T>(value: Signed<T>, expectedDid?: string): boolean
 export function verifySignature(
   payload: unknown,
   signature: Signature,
-  expectedDid?: string,
+  expectedDid: string,
 ): boolean {
   return verifySigned({ payload, signature }, expectedDid);
 }

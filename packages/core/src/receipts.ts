@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
-import { digest, encryptEnvelopePayload, signPayload, verifySigned } from './crypto.js';
+import { resolveDid, digest, encryptEnvelopePayload, signPayload, verifySigned } from './crypto.js';
 import { validateSchema } from './schema.js';
 import type {
   Ack,
@@ -86,9 +86,10 @@ export function signEnvelope(
 export function verifyEnvelope(envelope: SignedEnvelope, recipientDid?: string): boolean {
   try {
     validateSchema('envelope', envelope);
+    if (recipientDid !== undefined) resolveDid(recipientDid);
     return (
       verifySigned(envelope, envelope.payload.senderDid) &&
-      (!recipientDid || envelope.payload.recipientDid === recipientDid)
+      (recipientDid === undefined || envelope.payload.recipientDid === recipientDid)
     );
   } catch {
     return false;

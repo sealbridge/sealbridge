@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson, literalValue } from './literal-output.js';
 import { connectionTargetGuidance } from '@acp/runtime';
 import { LOCAL_DISTRIBUTION } from './distribution.js';
 import { LOCAL_PC_DISABLED_JA, LOCAL_PC_MIGRATION_JA } from './local-pc.js';
@@ -292,7 +293,7 @@ export function formatCliError(error: unknown): string {
     nextStep?: string;
   } | null;
   if (pending?.code === 'PENDING_OWNER_APPROVAL')
-    return JSON.stringify({
+    return literalJson({
       error: pending.code,
       retryable: false,
       pendingId: pending.pendingId,
@@ -307,5 +308,5 @@ export function formatCliError(error: unknown): string {
   const detail = error instanceof Error ? error.message : message;
   const nextStep = nextSteps.find(([pattern]) => pattern.test(detail))?.[1];
   const reason = japaneseErrorReason(detail);
-  return message + (nextStep ? '\n' + nextStep : '') + (reason ? '\n' + reason : '');
+  return literalValue(message) + (nextStep ? '\n' + nextStep : '') + (reason ? '\n' + reason : '');
 }

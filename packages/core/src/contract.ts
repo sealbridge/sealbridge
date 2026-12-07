@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // Adapted from newtro/delegateos src/core/contract.ts (MIT), Scott Smith.
-import { digest, signPayload, verifySigned } from './crypto.js';
+import { digest, signPayload, verifySigned, verifySignedIntegrity } from './crypto.js';
 import { validateManifest } from './schema.js';
 import type { KeyPair, Signed, TaskManifest } from './types.js';
 export interface TaskContract {
@@ -123,7 +123,7 @@ export class ContractMachine {
     const expected = workerEvents.includes(p.event) ? m.worker!.ownerDid : m.requester.ownerDid;
     const either = ['CANCEL', 'DISPUTE'].includes(p.event);
     if (
-      !verifySigned(signed) ||
+      !verifySignedIntegrity(signed) ||
       (!either && signed.signature.signerDid !== expected) ||
       (either &&
         ![m.requester.ownerDid, m.worker!.ownerDid].includes(signed.signature.signerDid)) ||

@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ApprovalRequest } from '@acp/runtime';
-import { literalText } from './task-review.js';
+import { literalText, literalValue as display } from './literal-output.js';
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 }
-// Remote text should not be able to control the terminal displaying an approval.
-function display(value: unknown): string {
-  return (
-    typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? 'unknown')
-  ).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-}
 export function approvalSummary(request: ApprovalRequest): string {
   const details = record(request.details),
     manifest = record(details.manifest);
-  const lines = [`Approval: ${request.gate}`, `Task: ${request.taskId}`];
+  const lines = [`Approval: ${display(request.gate)}`, `Task: ${display(request.taskId)}`];
   if (details.workerAutomation) lines.push(display(record(details.workerAutomation).notice));
   if (request.gate === 'contract_acceptance') {
     const budget = record(manifest.budget),
@@ -42,12 +36,11 @@ export function approvalSummary(request: ApprovalRequest): string {
     const attestation = record(record(record(request.target).attestation).payload);
     lines.push(
       `Attested isolation level: ${display(attestation.effectiveIsolationLevel ?? 'unspecified (legacy)')}`,
-      'Review result:',
-      display(data),
+      `Review result: ${display(data)}`,
     );
   } else {
     // Side effects and budget changes still display the full action being approved.
-    lines.push('Action:', display(request.target), 'Details:', display(request.details));
+    lines.push(`Action: ${display(request.target)}`, `Details: ${display(request.details)}`);
   }
   lines.push('Use --verbose when starting this command to display full approval details.');
   return lines.join('\n');

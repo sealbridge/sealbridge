@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { approvalSummary } from './approval-summary.js';
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import {
   mkdirSync,
@@ -12,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   digest,
+  resolveDid,
   signPayload,
   verifySigned,
   verifySignedAgentCard,
@@ -71,6 +74,7 @@ function exactKeys(value: object, keys: string[]): boolean {
 export function verifyPost(value: Signed<BoardPost>, now = Date.now()): BoardPost {
   try {
     const p = value.payload;
+    resolveDid(p.ownerDid);
     if (
       !verifySigned(value, p.ownerDid) ||
       p.type !== 'BoardPost' ||
@@ -427,7 +431,7 @@ export async function boardCommand(
         }
       });
     if (skipped) console.warn(`${skipped} invalid job${skipped === 1 ? '' : 's'} skipped`);
-    console.log(JSON.stringify(posts));
+    console.log(literalJson(posts));
     return;
   }
   if (action === 'post') {
@@ -450,7 +454,7 @@ export async function boardCommand(
       read<Json>('input-file'),
     );
     save('out', post);
-    console.log(JSON.stringify({ postId: post.payload.id, saved: true }));
+    console.log(literalJson({ postId: post.payload.id, saved: true }));
     return;
   }
   const post = read<Signed<BoardPost>>('post'),
@@ -461,7 +465,7 @@ export async function boardCommand(
       ? new WorkerTrustStore(key, { path: workerIntakePath(key.did, identityOptions) })
       : undefined;
     console.log(
-      JSON.stringify(
+      literalJson(
         boardCandidates(
           post,
           await new HttpRelayClient(p.relay).discover(),
@@ -476,7 +480,10 @@ export async function boardCommand(
     f.get('--key'),
     identityOptions,
   ))!;
-  const approval = new InteractiveCliApprovalProvider(key);
+  const approval = new InteractiveCliApprovalProvider(key, {
+    output: process.stderr,
+    formatRequest: approvalSummary,
+  });
   const store = new WorkerTrustStore(key, { path: workerIntakePath(key.did, identityOptions) });
   const connected = (did: string) => store.connectionState(did) === 'connected';
   if (action === 'serve') {
@@ -537,7 +544,7 @@ export async function boardCommand(
       client.stopDelivery();
     }
     save('out', result.deliverable);
-    console.log(JSON.stringify({ state: result.state, taskId: result.taskId }));
+    console.log(literalJson({ state: result.state, taskId: result.taskId }));
   } else if (action === 'dispatch') {
     const input = read<Json>('input-file');
     // Read the signed lease first; consumption occurs after connection and version preflight.
@@ -581,6 +588,6 @@ export async function boardCommand(
       client.stopDelivery();
     }
     save('out', result.deliverable);
-    console.log(JSON.stringify({ state: result.state, taskId: result.taskId }));
+    console.log(literalJson({ state: result.state, taskId: result.taskId }));
   } else throw new Error('INVALID_BOARD_ACTION');
 }

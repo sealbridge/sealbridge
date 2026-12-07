@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import { attachHeldDeliveryStatus } from '@acp/runtime';
 import { openEnvelope } from '@acp/core';
@@ -62,7 +63,7 @@ export async function requestsCommand(
   const key = (await inspectStoredIdentity(role as 'worker' | 'requester', identityOptions)).key;
   if (!key) {
     if (action === 'list') {
-      output(JSON.stringify({ requests: [] }));
+      output(literalJson({ requests: [] }));
       return;
     }
     throw new Error('REQUEST_REVIEW_UNAVAILABLE');
@@ -80,7 +81,7 @@ export async function requestsCommand(
   if (action === 'list') {
     // Legacy text previews are historical metadata, never reviewed content.
     output(
-      JSON.stringify({
+      literalJson({
         requests: store.list().map(({ title: _title, description: _description, ...r }) => ({
           ...r,
           inspectionStatus:
@@ -132,7 +133,7 @@ export async function requestsCommand(
     if (held) review.discard(held.id);
     return;
   }
-  const summary = JSON.stringify({
+  const summary = literalJson({
     id: request.id,
     localOwnerDid: key.did,
     peerOwnerDid: request.requesterOwnerDid,
@@ -150,7 +151,7 @@ export async function requestsCommand(
   if (held) review.discard(held.id);
   if (action === 'deny') review.discardPeer(request.requesterOwnerDid);
   output(
-    JSON.stringify({
+    literalJson({
       id: request.id,
       decision: action,
       ...(action === 'approve' ? { trust: 'trusted', legacy: true } : {}),
