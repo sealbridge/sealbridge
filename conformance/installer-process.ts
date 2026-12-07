@@ -1,17 +1,29 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { ProcessTimeline } from './installer-process-diagnostics.js';
+import { ProcessTimeline, type TimeoutPhase } from './installer-process-diagnostics.js';
 const windows = process.platform === 'win32';
 export const runningProcesses = new Set<Promise<ProcessResult>>();
 export function runProcess(
   command: string,
   args: string[],
   env: NodeJS.ProcessEnv,
-  timeoutMs: number,
+  timeout: number | { startupMs: number; probeMs: number },
   signal?: AbortSignal,
 ) {
   const done = new Promise<ProcessResult>((resolve, reject) => {
-    const timeline = new ProcessTimeline();
+    const probeTimeout = typeof timeout === 'number' ? undefined : timeout;
+    const launchedAt = performance.now();
+    let timer: ReturnType<typeof setTimeout>;
+    let timeoutPhase: TimeoutPhase | undefined;
+    const timeline = new ProcessTimeline(() => {
+      if (!probeTimeout || stopping || child.exitCode !== null || child.signalCode !== null) return;
+      clearTimeout(timer);
+      if (performance.now() - launchedAt >= probeTimeout.startupMs) {
+        expire('shell startup');
+        return;
+      }
+      timer = setTimeout(() => expire('probe execution'), probeTimeout.probeMs);
+    });
     timeline.record('launch');
     const child = spawn(command, args, {
       env,
@@ -58,14 +70,22 @@ export function runProcess(
         }
       }
     };
-    const timer = setTimeout(() => {
+    const expire = (phase?: TimeoutPhase) => {
       // The exit event and pipe-close event can be separated on a busy Windows
       // runner. A process that already exited has met its execution deadline.
       if (child.exitCode !== null || child.signalCode !== null) return;
       timeline.record('deadline', child.pid, child.exitCode, child.signalCode);
       timedOut = true;
+      timeoutPhase = phase;
       stop();
-    }, timeoutMs);
+    };
+    timer =
+      typeof timeout === 'number'
+        ? setTimeout(expire, timeout)
+        : setTimeout(
+            () => expire('shell startup'),
+            Math.max(0, timeout.startupMs - (performance.now() - launchedAt)),
+          );
     child.once('exit', (code, signal) => {
       timeline.record('exit', child.pid, code, signal);
       clearTimeout(timer);
@@ -91,7 +111,16 @@ export function runProcess(
         clearTimeout(timer);
         signal?.removeEventListener('abort', stop);
         await termination;
-        resolve({ status, signal: exitSignal, stdout, stderr, error, timedOut, timeline });
+        resolve({
+          status,
+          signal: exitSignal,
+          stdout,
+          stderr,
+          error,
+          timedOut,
+          timeoutPhase,
+          timeline,
+        });
       })().catch((error: unknown) => {
         reject(error);
       });
@@ -112,5 +141,6 @@ export type ProcessResult = {
   stderr: string;
   error?: Error;
   timedOut: boolean;
+  timeoutPhase?: TimeoutPhase;
   timeline: ProcessTimeline;
 };

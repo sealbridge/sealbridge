@@ -41,6 +41,8 @@ type Entry = {
   signal?: NodeJS.Signals | null;
 };
 export class ProcessTimeline {
+  constructor(private readonly onShellStarted?: () => void) {}
+
   private readonly start = performance.now();
   private line = '';
   private discardLine = false;
@@ -57,6 +59,7 @@ export class ProcessTimeline {
           if (event && !this.observedPhases.has(event)) {
             this.observedPhases.add(event);
             this.record(event);
+            if (event === 'shell-started') this.onShellStarted?.();
           }
         }
         this.line = '';
@@ -108,9 +111,12 @@ export async function withMarkerWitness<T>(
   }
 }
 
+export type TimeoutPhase = 'shell startup' | 'probe execution';
+
 // Deliberately serialize no streams, command/arguments, environment or Error text.
 export function processDetails(result: {
   timedOut: boolean;
+  timeoutPhase?: TimeoutPhase;
   status: number | null;
   signal: NodeJS.Signals | null;
   error?: Error;
@@ -119,6 +125,7 @@ export function processDetails(result: {
 }) {
   return JSON.stringify({
     timedOut: result.timedOut,
+    timeoutPhase: result.timeoutPhase,
     exit: result.status,
     signal: result.signal,
     spawnError: result.error !== undefined,
