@@ -4,7 +4,7 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
-## [0.10.4]
+## [0.10.4] - 2026-12-07
 
 ### Security
 
