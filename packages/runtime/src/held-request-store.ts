@@ -306,7 +306,9 @@ export class HeldRequestStore {
       if (!signedShape(signed) || !verifySigned(signed, this.owner.did)) fail();
       this.validate(signed.payload, id);
       return signed.payload;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+        throw new Error('QUARANTINE_BUSY');
       fail();
     }
   }
@@ -329,7 +331,8 @@ export class HeldRequestStore {
       const files = names.filter((n) => n.endsWith('.json'));
       if (files.length > HELD_CONTENT_BOUNDS.records) fail();
       return files.sort().map((name) => this.read(name.slice(0, -5)) ?? fail());
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'QUARANTINE_BUSY') throw error;
       fail();
     }
   }

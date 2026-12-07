@@ -6,6 +6,7 @@ import {
   signPayload,
   verifyApproval,
   digest,
+  literalJson,
   assertConnectionsOptions,
 } from '@acp/core';
 import type { ApprovalReceipt, Gate, KeyPair } from '@acp/core';
@@ -151,7 +152,7 @@ export class InteractiveCliApprovalProvider implements ApprovalProvider {
     const output = this.options.output ?? process.stdout;
     output.write(
       (this.options.formatRequest?.(request) ??
-        JSON.stringify(
+        literalJson(
           {
             taskId: request.taskId,
             gate: request.gate,
@@ -300,7 +301,13 @@ export class WebhookApprovalProvider implements ApprovalProvider {
     if (!response.ok) throw new Error('APPROVAL_WEBHOOK_FAILED');
     const receipt = (await response.json()) as ApprovalReceipt;
     if (
-      !verifyApproval(receipt, this.options.ownerDid ?? this.owner.did, r.taskId, r.gate, r.target)
+      !verifyApproval(
+        receipt,
+        this.options.ownerDid === undefined ? this.owner.did : this.options.ownerDid,
+        r.taskId,
+        r.gate,
+        r.target,
+      )
     )
       throw new Error('INVALID_APPROVAL_RESPONSE');
     return receipt;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { createHash } from 'node:crypto';
 import { relayDiagnostic } from '@acp/relay';
 import { PENDING_MESSAGE } from '@acp/runtime';
@@ -129,7 +130,7 @@ export function workerJson(value: unknown): string {
         : url.toString().replace(/\/$/, '');
     }
   }
-  return JSON.stringify(out);
+  return literalJson(out);
 }
 
 export function emitWorkerJson(value: unknown): void {

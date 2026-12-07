@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import type { KeyPair } from '@acp/core';
 import type { RelayTransport } from '@acp/relay';
@@ -42,19 +43,19 @@ export async function pendingCommand(
   const owner = (await inspectStoredIdentity('requester', identityOptions)).key;
   if (!owner) {
     if (action === 'list') {
-      console.log(JSON.stringify({ requests: [] }));
+      console.log(literalJson({ requests: [] }));
       return;
     }
     throw new Error('PENDING_NOT_FOUND');
   }
   const store = new RequesterPendingStore(owner, identityOptions);
   if (action === 'list') {
-    console.log(JSON.stringify({ requests: store.list() }));
+    console.log(literalJson({ requests: store.list() }));
     return;
   }
   if (action === 'remove') {
     store.remove(id!);
-    console.log(JSON.stringify({ removed: id }));
+    console.log(literalJson({ removed: id }));
     return;
   }
   const allowed = new Set([

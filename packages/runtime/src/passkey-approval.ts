@@ -117,7 +117,9 @@ export class PasskeyApprovalBroker {
       );
       if (!verifySigned(signed, this.owner.did)) throw new Error();
       return signed.payload;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+        throw new Error('PASSKEY_STATE_BUSY');
       throw new Error('PASSKEY_STATE_INVALID');
     }
   }

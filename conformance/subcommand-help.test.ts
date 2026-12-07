@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
+import { literalJson } from '../cli/src/literal-output.js';
 
 // Execute the CLI entry point with an in-memory host: no subprocess, filesystem
 // mutation, or demo listener is needed, including when checking the old behavior.
@@ -33,6 +34,7 @@ async function command(...args: string[]) {
     '@acp/core': { generateKeyPair, validateSchema },
     '@acp/two-owner-demo': { runDemo },
     './error-messages.js': { formatCliError: (error: unknown) => String(error) },
+    './literal-output.js': { literalJson },
   };
   await runInNewContext(
     script,

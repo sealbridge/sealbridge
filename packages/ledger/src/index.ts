@@ -6,6 +6,7 @@ import {
   signPayload,
   signAck,
   verifySigned,
+  verifySignedIntegrity,
   verifySignature,
   validateSchema,
   validateManifest,
@@ -590,8 +591,8 @@ export function verifyAudit(
       !c.actors.includes(checkpoint.receiver.signature.signerDid) ||
       (!selfDelegated &&
         checkpoint.actor.signature.signerDid === checkpoint.receiver.signature.signerDid) ||
-      !verifySigned(checkpoint.actor) ||
-      !verifySigned(checkpoint.receiver) ||
+      !verifySignedIntegrity(checkpoint.actor) ||
+      !verifySignedIntegrity(checkpoint.receiver) ||
       digest(checkpoint.receiver.payload) !== digest(checkpoint.actor) ||
       c.count !== entries.length ||
       c.head !== (entries.at(-1)?.entryHash ?? null)

@@ -110,6 +110,38 @@ function fixture(
 
 // Every transport here is an in-process Fetch bridge. No sockets or deployed relay are used.
 describe('session liveness and recovery', () => {
+  it.each(['PASSKEY_STATE_BUSY', 'PASSKEY_STATE_INVALID'])(
+    'delivers owner approval %s to the requester without executing the task',
+    async (code) => {
+      const execute = vi.fn(async () => ({ ok: true }));
+      const approve = vi.fn(async () => {
+        throw new Error(code);
+      });
+      const provider = {
+        kind: 'human' as const,
+        ownerDecision: true as const,
+        remoteTaskReview: true as const,
+        approve,
+      };
+      const f = fixture({
+        execute,
+        worker: {
+          autoAccept: { version: 1, enabled: false, from: 'anyone', work: 'write', limits: {} },
+          approvalProvider: provider,
+          ownerApprovalProvider: provider,
+        },
+      });
+      const running = f.worker.start({ once: true }).catch((error: unknown) => error);
+      try {
+        await expect(f.task()).rejects.toMatchObject({ code });
+        expect(approve).toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+      } finally {
+        f.worker.stop();
+        expect(await running).toMatchObject({ message: code });
+      }
+    },
+  );
   it('interrupts active work on auth exhaustion and never replays it after reconnect', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
