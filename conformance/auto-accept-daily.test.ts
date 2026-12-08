@@ -26,7 +26,9 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 
 const fixtures: ReturnType<typeof admissionFixture>[] = [];
+const beforeMidnight = Date.parse('2026-12-02T23:59:59.900Z');
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const f of fixtures.splice(0)) f.cleanup();
 });
@@ -47,6 +49,7 @@ function path(f: ReturnType<typeof fixture>, did = f.requester.did) {
   );
 }
 it('accepts exactly three tasks, then rejects with fixed bilingual reset guidance before approval or execution', async () => {
+  vi.setSystemTime(beforeMidnight);
   const f = fixture();
   expect(verifySignedAgentCard(f.worker.agentCard)).toBe(true);
   for (let i = 0; i < 3; i++) expect((await f.attempt())[0].status).toBe('fulfilled');
@@ -61,6 +64,7 @@ it('accepts exactly three tasks, then rejects with fixed bilingual reset guidanc
   expect(f.human.approve).not.toHaveBeenCalled();
 });
 it('counts different owner DIDs independently', async () => {
+  vi.setSystemTime(beforeMidnight);
   const f = fixture(1);
   expect((await f.attempt())[0].status).toBe('fulfilled');
   const other = generateKeyPair();
@@ -81,6 +85,7 @@ it('counts different owner DIDs independently', async () => {
   expect(f.execute).toHaveBeenCalledTimes(2);
 });
 it('explains a repeated task ID without treating it as unavailable state or consuming another slot', async () => {
+  vi.setSystemTime(beforeMidnight);
   const f = fixture();
   const result = await f.attempt(f.owner.did, {
     beforePropose: async ({ manifest }: { manifest: { taskId: string } }) => {
@@ -172,7 +177,7 @@ it('validates advertised daily limits against the public AgentCard schema', () =
 it('recovers a crashed process claim without losing reservations or resetting the cap', () => {
   const f = fixture(2);
   const file = path(f);
-  consumeDailyTask(file, 2, 'first');
+  consumeDailyTask(file, 2, 'first', beforeMidnight);
   // Publish the real child PID, then terminate without releasing its claim.
   const child = spawnSync(process.execPath, [
     '-e',
@@ -185,10 +190,10 @@ it('recovers a crashed process claim without losing reservations or resetting th
   ]);
   expect(child.error).toBeUndefined();
   expect(readdirSync(file + '.lock')).toHaveLength(1);
-  consumeDailyTask(file, 2, 'second');
+  consumeDailyTask(file, 2, 'second', beforeMidnight);
   expect(readdirSync(file + '.lock')).toEqual([]);
   expect(JSON.parse(readFileSync(file, 'utf8')).tasks).toEqual(['first', 'second']);
-  expect(() => consumeDailyTask(file, 2, 'third')).toThrow('DAILY_LIMIT_REACHED');
+  expect(() => consumeDailyTask(file, 2, 'third', beforeMidnight)).toThrow('DAILY_LIMIT_REACHED');
 });
 it.each(['live', 'unknown', 'malformed'] as const)('never reclaims a %s owner claim', (mode) => {
   const f = fixture();
