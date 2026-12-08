@@ -1044,7 +1044,7 @@ export async function networkCommand(
           })
         : undefined;
     deliverInvite(inviteOutput!, shared?.link ?? token, !!shared);
-    if (shared?.warning) console.error(shared.warning);
+    if (shared?.warning) console.error(terminalText(shared.warning));
     if (shared) console.error(literalJson({ verificationNumber: shared.verificationNumber }));
     printShareMessage(
       inviteOutput!,
