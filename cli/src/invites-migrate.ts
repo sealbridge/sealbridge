@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import { InviteStore, inspectStoredIdentity, openKeychainSecretStore } from '@acp/runtime';
 import type { InviteStoreOptions } from '@acp/runtime';
@@ -33,10 +34,10 @@ export async function invitesMigrateCommand(
   const selected = { ...options, explicitKeyPath: key ?? options.explicitKeyPath };
   const owner = (await inspectStoredIdentity('requester', selected)).key;
   if (!owner) {
-    console.log(JSON.stringify({ count: 0, dryRun }));
+    console.log(literalJson({ count: 0, dryRun }));
     return;
   }
   const secretStore = options.secretStore ?? (await openKeychainSecretStore(selected));
   const store = new InviteStore(owner, { ...selected, secretStore });
-  console.log(JSON.stringify(store.migrateToKeychain(dryRun)));
+  console.log(literalJson(store.migrateToKeychain(dryRun)));
 }

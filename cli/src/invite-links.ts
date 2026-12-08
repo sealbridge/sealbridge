@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { shareInvite } from '@acp/runtime';
 import { requestInviteJson } from '@acp/runtime';
 export { claimInviteLink } from '@acp/runtime';
-// SPDX-License-Identifier: Apache-2.0
 import { cliName } from './distribution.js';
 import * as fs from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -233,7 +234,7 @@ export async function createInviteCommand(
   const verificationNumber = inviteLinkVerificationNumber(inviteDigest);
   if (share === 'token') {
     deliverInvite(output, token, true);
-    console.error(JSON.stringify({ verificationNumber, expiresAt }));
+    console.error(literalJson({ verificationNumber, expiresAt }));
     return;
   }
   const shared = await shareInvite(token, owner, {
@@ -247,7 +248,7 @@ export async function createInviteCommand(
   const { link, linkRef, expiresAt: deadline } = shared;
   deliverInvite(output, link, true);
   console.error(
-    JSON.stringify({
+    literalJson({
       verificationNumber,
       linkRef,
       expiresAt: deadline,
@@ -309,7 +310,7 @@ export async function inviteLinksCommand(
     .filter((key, i, keys) => keys.findIndex((k) => k.did === key.did) === i);
   if (!owners.length) {
     if (action === 'cancel') throw new Error('INVITE_LINK_NOT_FOUND');
-    console.log(JSON.stringify({ links: [] }));
+    console.log(literalJson({ links: [] }));
     return;
   }
   const saved = owners.flatMap((owner) =>
@@ -357,7 +358,7 @@ export async function inviteLinksCommand(
       };
       links.push({ linkRef: r.id, relay: r.relayOrigin, status });
     }
-    console.log(JSON.stringify({ links }));
+    console.log(literalJson({ links }));
     return;
   }
   const selected = saved.find(({ record }) => record.id === linkRef);
@@ -373,7 +374,7 @@ export async function inviteLinksCommand(
     writePrivateFile(
       path,
       Buffer.from(
-        JSON.stringify(
+        literalJson(
           createRevocationNotice(
             { targetType: 'invite', targetId: r.inviteDigest, reason: 'Invite link cancelled' },
             owner,
@@ -389,5 +390,5 @@ export async function inviteLinksCommand(
     'DELETE',
     owner,
   );
-  console.log(JSON.stringify({ linkRef: r.id, cancelled: true, tokenRevoked: true }));
+  console.log(literalJson({ linkRef: r.id, cancelled: true, tokenRevoked: true }));
 }

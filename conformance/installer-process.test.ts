@@ -111,6 +111,28 @@ it('records a deadline and forced exit without changing timeout classification',
   expect(events.indexOf('exit')).toBeLessThan(events.indexOf('close'));
 });
 
+it.each([
+  { phase: 'shell startup', emitMarker: false, startupMs: 100 },
+  { phase: 'probe execution', emitMarker: true, startupMs: 10000 },
+])('classifies a timeout during $phase', async ({ phase, emitMarker, startupMs }) => {
+  const marker = emitMarker ? 'process.stderr.write("[installer phase] shell started\\n");' : '';
+  const result = await runProcess(
+    process.execPath,
+    ['-e', `${marker}setInterval(() => {}, 1000);`],
+    process.env,
+    { startupMs, probeMs: 100 },
+  );
+  const details = processDetails(result);
+  expect(result.error, details).toBeUndefined();
+  expect(result.timedOut, details).toBe(true);
+  expect(result.timeoutPhase, details).toBe(phase);
+  const events = result.timeline.entries.map(({ event }) => event);
+  expect(
+    events.filter((event) => event === 'shell-started' || event === 'deadline'),
+    details,
+  ).toEqual(emitMarker ? ['shell-started', 'deadline'] : ['deadline']);
+});
+
 describe.skipIf(process.platform !== 'win32')('Windows shell marker witness', () => {
   for (const shell of ['powershell.exe', 'pwsh']) {
     it(`${shell}: witness I/O failure does not change the probe result`, async () => {

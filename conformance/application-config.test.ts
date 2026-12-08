@@ -364,7 +364,7 @@ describe('application config storage', () => {
     expect(fs.statSync(path).mode & 0o777).toBe(0o644);
   });
   it.each([0, 2 ** 60])(
-    'rejects a file that disappears or changes between inspection and opening (ino %s)',
+    'distinguishes disappearance from repeated replacement between inspection and opening (ino %s)',
     (ino) => {
       const options = fixture();
       put(options, JSON.stringify(config));
@@ -391,9 +391,7 @@ describe('application config storage', () => {
           return stat;
         }) as typeof fs.fstatSync,
       };
-      expect(() => readApplicationConfig({ ...options, fs: changed })).toThrow(
-        'APP_CONFIG_INVALID',
-      );
+      expect(() => readApplicationConfig({ ...options, fs: changed })).toThrow('APP_CONFIG_BUSY');
     },
   );
   it.each(['open', 'write', 'flush', 'publish'])(

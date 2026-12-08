@@ -71,12 +71,12 @@ describe('local invitation store', () => {
       const directory = fs.lstatSync(home);
       const io = {
         ...fs,
-        lstatSync: ((path: fs.PathLike) =>
+        lstatSync: ((path: fs.PathLike, opts?: fs.StatOptions) =>
           String(path) === alias
             ? { ...directory, uid: 0, isSymbolicLink: () => true }
             : String(path).startsWith(virtualHome)
-              ? fs.lstatSync(realPath(path))
-              : directory) as typeof fs.lstatSync,
+              ? fs.lstatSync(realPath(path), opts as { bigint: true })
+              : fs.lstatSync(home, opts as { bigint: true })) as typeof fs.lstatSync,
         readlinkSync: (() => '/private' + alias) as unknown as typeof fs.readlinkSync,
         openSync: ((path, flags, mode) =>
           fs.openSync(realPath(path), flags, mode)) as typeof fs.openSync,

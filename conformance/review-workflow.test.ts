@@ -254,6 +254,6 @@ it.each(['subprocess_restricted', 'host_adapter', undefined])(
           attestation: { payload: { effectiveIsolationLevel: level } },
         },
       }),
-    ).toContain(`Attested isolation level: ${level ?? 'unspecified (legacy)'}`);
+    ).toContain(`Attested isolation level: ${JSON.stringify(level ?? 'unspecified (legacy)')}`);
   },
 );

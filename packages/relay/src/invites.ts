@@ -2,6 +2,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   verifyRelayAuthToken,
+  resolveDid,
   unpackInviteLinkCiphertext,
   INVITE_LINK_MAX_TTL_MS,
 } from '@acp/core/edge';
@@ -65,6 +66,7 @@ export function inviteOwner(request: Request): { did: string; nonce: string; unt
     if (token.length > 16384) throw new Error();
     const p = JSON.parse(Buffer.from(token, 'base64url').toString()).payload;
     did = p.recipientDid;
+    resolveDid(did);
     timestamp = p.timestamp;
   } catch {
     throw new Error('RELAY_UNAUTHORIZED');

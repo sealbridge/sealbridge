@@ -328,6 +328,8 @@ export class AcpMcpServer {
             'KEY_STORE_UNAVAILABLE',
             'IDENTITY_INVALID',
             'IDENTITY_UNREADABLE',
+            'IDENTITY_BUSY',
+            'APP_CONFIG_BUSY',
             'KEY_STORE_CONFLICT',
             'KEY_STORE_SELECTION_REQUIRED',
           ].includes(error.message)
@@ -533,7 +535,7 @@ export class AcpMcpServer {
       return {
         protocolVersion: version,
         capabilities: { tools: { listChanged: false }, logging: {} },
-        serverInfo: { name: 'sealbridge-mcp-server', version: '0.10.3' },
+        serverInfo: { name: 'sealbridge-mcp-server', version: '0.10.4' },
         instructions: SERVER_INSTRUCTIONS,
       };
     }

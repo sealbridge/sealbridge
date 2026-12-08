@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import {
   PasskeyApprovalBroker,
   delegatedWorkerIdentity,
@@ -41,13 +42,13 @@ export async function passkeysCommand(args: string[]): Promise<void> {
   const relay = selectApplicationRelay({ explicit: value('--relay'), allowPrivateRelay }).relay;
   if (typeof relay !== 'string') throw new Error('APPROVAL_RELAY_REQUIRED');
   const broker = new PasskeyApprovalBroker(owner, { ...identity, relay, allowPrivateRelay });
-  if (action === 'list') console.log(JSON.stringify(broker.listCredentials()));
-  else if (action === 'pending') console.log(JSON.stringify(broker.listPending()));
+  if (action === 'list') console.log(literalJson(broker.listCredentials()));
+  else if (action === 'pending') console.log(literalJson(broker.listPending()));
   else if (action === 'poll' && args[1])
-    console.log(JSON.stringify({ status: (await broker.poll(args[1])) ?? 'waiting' }));
+    console.log(literalJson({ status: (await broker.poll(args[1])) ?? 'waiting' }));
   else if (action === 'register') {
     const link = await broker.requestRegistration();
-    console.log(JSON.stringify(link));
-    console.log(JSON.stringify({ status: await broker.wait(link.id) }));
+    console.log(literalJson(link));
+    console.log(literalJson({ status: await broker.wait(link.id) }));
   } else throw new Error('INVALID_PASSKEY_COMMAND');
 }

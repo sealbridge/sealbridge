@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { passkeysCommand } from './passkeys.js';
 import { cliName } from './distribution.js';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -205,7 +206,7 @@ async function main(args: string[]) {
       if (rest[0].startsWith('-')) throw new Error('Unknown option: ' + rest[0]);
       const key = generateKeyPair();
       save(rest[0], key, true);
-      console.log(JSON.stringify({ did: key.did, keyFile: rest[0] }));
+      console.log(literalJson({ did: key.did, keyFile: rest[0] }));
       break;
     }
     case 'validate': {
@@ -255,7 +256,7 @@ async function main(args: string[]) {
       );
       validateSchema('approval-receipt', receipt);
       save(outputFile, receipt);
-      console.log(JSON.stringify({ receiptId: receipt.payload.receiptId, outputFile }));
+      console.log(literalJson({ receiptId: receipt.payload.receiptId, outputFile }));
       break;
     }
     case 'audit-verify': {
@@ -313,7 +314,7 @@ async function main(args: string[]) {
         parsed.expectedClosureKind !== undefined ||
         parsed.expectedInterruptionHash !== undefined;
       const result = verifyAuditEvidence(bundle, anchored ? options : undefined);
-      console.log(JSON.stringify(result));
+      console.log(literalJson(result));
       if (!result.valid) process.exitCode = result.status === 'UNILATERALLY_CLOSED' ? 2 : 1;
       break;
     }
@@ -328,7 +329,7 @@ async function main(args: string[]) {
         throw new Error('Missing --audit-dir value');
       if (rest.length > 2) throw new Error('Usage: ' + cliName + ' demo [--audit-dir <directory>]');
       if (directory) mkdirSync(directory, { recursive: true, mode: 0o700 });
-      console.log(JSON.stringify(await runDemo(directory), null, 2));
+      console.log(literalJson(await runDemo(directory), null, 2));
       break;
     }
     default:

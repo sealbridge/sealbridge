@@ -3795,6 +3795,7 @@ function safeError(e: unknown, contextGrant = false): string {
       'APPROVAL_CAPACITY',
       'OWNER_APPROVAL_REJECTED',
       'PASSKEY_STATE_INVALID',
+      'PASSKEY_STATE_BUSY',
       'PASSKEY_ENROLLMENT_CLOSED',
       'PAID_TASK_REPLAY',
       'MONTHLY_STATE_UNAVAILABLE',

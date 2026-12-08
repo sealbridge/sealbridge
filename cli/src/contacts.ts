@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
 import { cliName } from './distribution.js';
 import { readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs';
 import { resolveDataRoot } from '@acp/runtime/local-identity';
@@ -218,7 +219,7 @@ export function contactsCommand(
     throw new Error(usage);
   const run = (key: KeyPair | undefined) => {
     if (!key) {
-      console.log(JSON.stringify({ version: 1, contacts: [] }));
+      console.log(literalJson({ version: 1, contacts: [] }));
       return;
     }
     const path = options.get('--file') ?? contactsPath();
@@ -247,7 +248,7 @@ export function contactsCommand(
           items[index].revoked = action === 'revoke';
         }
       });
-    console.log(JSON.stringify({ version: 1, contacts: contacts.filter((c) => c.saved) }));
+    console.log(literalJson({ version: 1, contacts: contacts.filter((c) => c.saved) }));
   };
   // Explicit-file callers retain synchronous completion and errors.
   const keyFile = options.get('--key');

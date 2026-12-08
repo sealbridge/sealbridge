@@ -1,5 +1,6 @@
-import { connectInvite, claimInviteLink } from '@acp/runtime';
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson } from './literal-output.js';
+import { connectInvite, claimInviteLink } from '@acp/runtime';
 import { cliName } from './distribution.js';
 import { digest, parseAndVerifyInviteToken, inviteLinkVerificationNumber } from '@acp/core';
 import { createInterface } from 'node:readline';
@@ -19,7 +20,7 @@ function printAccepted(
   saved: SavedInvite = result,
 ): void {
   const nextSteps = acceptNextSteps(saved, allowPrivateRelay);
-  console.log(JSON.stringify({ ...result, nextSteps }));
+  console.log(literalJson({ ...result, nextSteps }));
   const output = options.output ?? process.stderr;
   if (!(output as Writable & { isTTY?: boolean }).isTTY) return;
   const peer = JSON.stringify(terminalText(result.displayName));
@@ -143,7 +144,7 @@ export async function acceptCommand(
     const owner = (await inspectStoredIdentity('requester', options)).key;
     const store = owner ? await InviteStore.open(owner, options) : undefined;
     console.log(
-      JSON.stringify(
+      literalJson(
         args[0] === 'list'
           ? { invites: store?.list() ?? [] }
           : { removed: store?.remove(args[1]) ?? false },

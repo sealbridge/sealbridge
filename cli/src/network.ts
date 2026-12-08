@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { literalJson, literalValue } from './literal-output.js';
 import { PasskeyApprovalBroker, PasskeyApprovalProvider } from '@acp/runtime';
 import { requireNonRootLocalExecution } from '@acp/runtime-local';
 import { createEventNotifier, isLocalNotificationTarget } from './notify.js';
@@ -85,7 +86,7 @@ const reportWorkerAutomation: NonNullable<DelegateOptions['beforePropose']> = as
   workerAutomation,
 }) => {
   if (workerAutomation)
-    console.error(workerAutomation.notice + '\n' + JSON.stringify(workerAutomation.policy));
+    console.error(workerAutomation.notice + '\n' + literalJson(workerAutomation.policy));
 };
 const LLM_ADAPTERS = new Set(['claude', 'codex', 'openai']);
 // One stdin answer must decide only the task/gate currently displayed.
@@ -601,7 +602,7 @@ export async function networkCommand(
           : {}),
       },
     });
-    console.log(JSON.stringify({ relay: relay.url }));
+    console.log(literalJson({ relay: relay.url }));
     await new Promise<void>((resolve) => {
       const stop = () => resolve();
       process.once('SIGINT', stop);
@@ -626,7 +627,7 @@ export async function networkCommand(
       allowPrivateRelay,
     });
     console.log(
-      JSON.stringify(
+      literalJson(
         discoverAgentCards(await client.discover(), {
           ...(f.has('--skill') ? { skillId: text(f, 'skill') } : {}),
           ...(f.has('--task-type') ? { taskType: text(f, 'task-type') } : {}),
@@ -647,7 +648,7 @@ export async function networkCommand(
   if (command === 'worker') {
     const notifier = createEventNotifier(f.has('--notify') ? text(f, 'notify') : undefined, {
       fetch: application.fetch,
-      onError: (code) => console.error(JSON.stringify({ event: 'notification_failed', code })),
+      onError: (code) => console.error(literalJson({ event: 'notification_failed', code })),
     });
     const onInboxRecord = f.has('--on-receive')
       ? createReceiveHook(text(f, 'on-receive'))
@@ -782,11 +783,11 @@ export async function networkCommand(
               : {}),
             onEnrollment: (state) => {
               if (!state.registered)
-                console.error(JSON.stringify({ event: 'passkey_required', ...state }));
+                console.error(literalJson({ event: 'passkey_required', ...state }));
             },
             onRegistered: (credentialId) => {
               console.error(
-                JSON.stringify({
+                literalJson({
                   event: 'passkey_registered',
                   credentialId,
                   workerDid: agentKey?.did ?? key.did,
@@ -800,7 +801,7 @@ export async function networkCommand(
             },
             onLink: (link) => {
               console.error(
-                JSON.stringify({
+                literalJson({
                   event: 'approval_needed',
                   approvalId: link.id,
                   taskId: link.taskId,
@@ -893,7 +894,7 @@ export async function networkCommand(
         protocolPeers: new ProtocolPeerStore(key, application.identityOptions),
         connectionReview: connectionHumanReview(undefined, 'worker'),
         onConnectionEvent: (event) => {
-          console.error(JSON.stringify(event));
+          console.error(literalJson(event));
           notifier.emit({
             event: 'new_connection',
             timestamp: new Date().toISOString(),
@@ -976,7 +977,7 @@ export async function networkCommand(
         : undefined;
     if (f.has('--preview')) {
       console.log(
-        JSON.stringify(
+        literalJson(
           publicProfileSummary(
             worker.agentCard,
             acceptance.maxTasksPerRequesterPerMinute,
@@ -1044,7 +1045,7 @@ export async function networkCommand(
         : undefined;
     deliverInvite(inviteOutput!, shared?.link ?? token, !!shared);
     if (shared?.warning) console.error(shared.warning);
-    if (shared) console.error(JSON.stringify({ verificationNumber: shared.verificationNumber }));
+    if (shared) console.error(literalJson({ verificationNumber: shared.verificationNumber }));
     printShareMessage(
       inviteOutput!,
       invite.agentCard.payload.name,
@@ -1087,7 +1088,7 @@ export async function networkCommand(
             printShareMessage(output, invite.agentCard.payload.name, next.link, next.expiresAt, 1);
             shared = next;
             console.error(
-              JSON.stringify({
+              literalJson({
                 event: 'invite_refreshed',
                 verificationNumber: next.verificationNumber,
                 expiresAt: next.expiresAt,
@@ -1246,27 +1247,33 @@ export async function networkCommand(
         !application.pendingRequest,
       onConnectionRecordWarning: (warning) => {
         connectionRecordWarning = warning;
-        console.error(warning.message);
+        console.error(literalValue(warning.message));
       },
       onConnectionEvent: (event) => {
         const localName = event.alias ?? noticeName ?? event.peerOwnerDid;
-        const message =
-          (event.aliasWarning ? event.aliasWarning.message + '\n' : '') +
+        const renderNotice = (name: string, warning?: string) =>
+          (warning ? warning + '\n' : '') +
           'Connection recorded. Work from this peer is not allowed. To allow read-only work, run: ' +
           cliName +
           ' connections allow ' +
-          localName +
+          name +
           '\n接続を記録しました。相手からの作業は許可されていません。読み取り専用の作業を許可するには: ' +
           cliName +
           ' connections allow ' +
-          localName;
+          name;
+        const message = renderNotice(localName, event.aliasWarning?.message);
         connectionRecorded = {
           ...event,
           alias: localName,
           peerOwnerDid: event.peerOwnerDid,
           message,
         };
-        console.error(message);
+        console.error(
+          renderNotice(
+            literalValue(localName),
+            event.aliasWarning ? literalValue(event.aliasWarning.message) : undefined,
+          ),
+        );
       },
       pendingStore: new RequesterPendingStore(key, application.identityOptions),
       pendingRelayUrl: relay,
@@ -1327,7 +1334,7 @@ export async function networkCommand(
         mode: 0o600,
       });
     console.log(
-      JSON.stringify({
+      literalJson({
         taskId: result.taskId,
         state: result.state,
         deliverable: result.deliverable,

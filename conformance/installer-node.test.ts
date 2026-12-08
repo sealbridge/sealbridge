@@ -27,6 +27,11 @@ const cleanupOptions = { recursive: true, force: true, maxRetries: 5, retryDelay
 const installerPs = resolve('sites/install.ps1');
 const installerSh = resolve('sites/install.sh');
 const quoteSh = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+const shellStartupMs = 30000;
+const probeMs = 15000;
+const realNodeProbeMs = 30000;
+const probeCleanupMs = 5000;
+const timeout = shellStartupMs + probeMs + probeCleanupMs;
 
 let stagedDir: string;
 let stagedNode: string;
@@ -70,7 +75,7 @@ function environmentForShell(shell: string, env: NodeJS.ProcessEnv): NodeJS.Proc
   return childEnv;
 }
 
-describe.skipIf(!windows)('Windows installer Node check', () => {
+describe.skipIf(!windows)('Windows installer Node check', { timeout }, () => {
   let dir: string;
   let caseDir: string;
   let prefix: string;
@@ -170,7 +175,7 @@ $runtime = Get-SealbridgeNode -Prefix $env:SEALBRIDGE_TEST_PREFIX
     signal: AbortSignal,
     useFakeVersion = true,
     usePrefix = false,
-    timeoutMs = 15000,
+    timeoutMs = probeMs,
   ) {
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
@@ -187,7 +192,7 @@ $runtime = Get-SealbridgeNode -Prefix $env:SEALBRIDGE_TEST_PREFIX
         shells.get(shell)!,
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', driver],
         environmentForShell(shell, { ...env, SEALBRIDGE_TEST_MARKER: marker }),
-        timeoutMs,
+        { startupMs: shellStartupMs, probeMs: timeoutMs },
         signal,
       ),
     );
@@ -199,17 +204,20 @@ $runtime = Get-SealbridgeNode -Prefix $env:SEALBRIDGE_TEST_PREFIX
   }
 
   describe.each(['powershell.exe', 'pwsh'])('%s', (shell) => {
-    it('checks a real Node on PATH and reports its resolved executable and version', async ({
-      signal,
-    }) => {
-      // Cold Windows PowerShell plus final JSON serialization can exceed the
-      // normal probe deadline under CI load, even after both Node queries finish.
-      expect(await check(shell, [dirname(process.execPath)], signal, false, false, 30000)).toEqual({
-        Path: process.execPath,
-        Version: process.versions.node,
-        Supported: true,
-      });
-    }, 45000);
+    it(
+      'checks a real Node on PATH and reports its resolved executable and version',
+      async ({ signal }) => {
+        // Keep the existing budget for the real Node queries and JSON serialization.
+        expect(
+          await check(shell, [dirname(process.execPath)], signal, false, false, realNodeProbeMs),
+        ).toEqual({
+          Path: process.execPath,
+          Version: process.versions.node,
+          Supported: true,
+        });
+      },
+      shellStartupMs + realNodeProbeMs + probeCleanupMs,
+    );
 
     it.for([
       ['20.0.0', false],

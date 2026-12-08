@@ -196,11 +196,11 @@ describe('persistent role identities', () => {
     const directory = fs.lstatSync(options.home!);
     const makeFs = (uid = 0, target = '/private' + alias) => ({
       ...fs,
-      lstatSync: ((path: fs.PathLike) =>
+      lstatSync: ((path: fs.PathLike, statOptions?: fs.StatOptions) =>
         String(path) === alias
           ? { ...directory, uid, isSymbolicLink: () => true }
           : String(path) === virtual
-            ? fs.lstatSync(actual)
+            ? fs.lstatSync(actual, statOptions as { bigint: true })
             : directory) as typeof fs.lstatSync,
       readlinkSync: (() => target) as unknown as typeof fs.readlinkSync,
       openSync: (() => fs.openSync(actual, 'r')) as typeof fs.openSync,

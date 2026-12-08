@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
+import { checkHeldWorkspacePath } from './held-workspace-path.js';
 import {
   digest,
   isEncryptedEnvelopePayload,
@@ -90,7 +91,10 @@ export type HeldTransitionSink = (record: HeldRecord, transition: HeldTransition
 export interface HeldRequestStoreOptions extends LocalIdentityOptions {
   now?: () => number;
   transitionSink?: HeldTransitionSink;
-  /** When known, reject a quarantine path inside the adapter workspace. */
+  /**
+   * When known, supply an ordinary absolute workspace path to check for overlap at construction.
+   * Catches configuration mistakes; not an isolation boundary.
+   */
   workspaceDir?: string;
   /** Embedders may select smaller storage bounds. */
   limits?: { envelopeBytes?: number; records?: number; totalEnvelopeBytes?: number };
@@ -192,8 +196,7 @@ export class HeldRequestStore {
       )
         fail();
     if (options.workspaceDir !== undefined) {
-      const path = relative(resolve(options.workspaceDir), this.directory);
-      if (!path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep))) fail();
+      checkHeldWorkspacePath(options.workspaceDir, this.directory, this.io, this.platform);
     }
   }
   private directories(): string[] {
@@ -303,7 +306,9 @@ export class HeldRequestStore {
       if (!signedShape(signed) || !verifySigned(signed, this.owner.did)) fail();
       this.validate(signed.payload, id);
       return signed.payload;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'IDENTITY_BUSY')
+        throw new Error('QUARANTINE_BUSY');
       fail();
     }
   }
@@ -326,7 +331,8 @@ export class HeldRequestStore {
       const files = names.filter((n) => n.endsWith('.json'));
       if (files.length > HELD_CONTENT_BOUNDS.records) fail();
       return files.sort().map((name) => this.read(name.slice(0, -5)) ?? fail());
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'QUARANTINE_BUSY') throw error;
       fail();
     }
   }

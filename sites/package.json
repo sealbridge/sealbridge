@@ -14,11 +14,11 @@
   "devDependencies": {
     "@noble/curves": "2.0.1",
     "@noble/hashes": "2.4.0",
-    "@playwright/test": "1.56.1",
+    "@playwright/test": "1.65.2",
     "buffer": "6.0.3",
     "esbuild": "0.28.2",
     "github-slugger": "2.0.0",
-    "marked": "18.2.1",
+    "marked": "18.4.0",
     "qrcode": "1.5.4",
     "sanitize-html": "2.18.2"
   }
