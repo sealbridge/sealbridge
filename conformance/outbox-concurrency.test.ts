@@ -83,7 +83,7 @@ it('skips a live sender at startup and recovers its batch after the sender exits
        for await (const chunk of process.stdin) input += chunk;
        const { owner, identityOptions, frames, context } = JSON.parse(input);
        const service = new GatewayDeliveryService(owner, { identityOptions, resolveTransport() {} });
-       await service.enqueuePrepared(frames, context);
+       await service.enqueuePrepared(frames, context, undefined, { live: true });
        process.send('published');
        process.on('message', () => process.disconnect());`,
     ],
@@ -126,7 +126,9 @@ it('retries a live send quickly before starting the persistent backoff', async (
       },
     }),
   });
-  const [first, audit] = await service.enqueuePrepared(p.frames, p.context);
+  const [first, audit] = await service.enqueuePrepared(p.frames, p.context, undefined, {
+    live: true,
+  });
   await service.sendPrepared(first);
   await service.sendPrepared(audit);
   expect(attempts).toEqual([first, first, first, first, first, first, audit]);

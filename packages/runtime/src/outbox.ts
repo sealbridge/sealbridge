@@ -368,8 +368,9 @@ class GatewayDeliveryServiceImplementation {
     frames: readonly SignedEnvelope[],
     context: DeliveryContext,
     signal?: AbortSignal,
+    { live = false }: { live?: boolean } = {},
   ): Promise<string[]> {
-    const batch = this.buildBatch(frames, context, true);
+    const batch = this.buildBatch(frames, context, live);
     let prepared = await this.store.prepareWrites(this.batchWrites(batch));
     try {
       // A concurrent writer (another process closing a held attempt) changes the
@@ -416,6 +417,10 @@ class GatewayDeliveryServiceImplementation {
       await new Promise<void>((resolve) => setImmediate(resolve));
       signal.throwIfAborted();
       try {
+        // Skip live batches before reading their frames or contending for the signer lock.
+        // Recovery also rechecks ownership under the lock before claiming a frame.
+        const senderPid = this.store.read('batches', id)?.senderPid;
+        if (senderPid && senderIsAlive(senderPid)) continue;
         records.push(...this.store.committed(id));
       } catch (error) {
         this.report(error);
