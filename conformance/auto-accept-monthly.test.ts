@@ -200,19 +200,18 @@ it('rejects an unsupported model before execution without leaving poisoned count
   expect((await f.attempt())[0].status).toBe('fulfilled');
 });
 it('refreshes a closed card on the next UTC month without withdrawing it', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
-  const base = Date.now();
-  const c = new MonthlyCostCounter(path(f), f.owner, () => base);
+  const c = new MonthlyCostCounter(path(f), f.owner, () => beforeMonthEnd);
   c.begin(0.000005, 'one', 'gpt-6-luna', budget);
   c.usage('one', 'gpt-6-luna', 10, 8);
   c.finish('one');
   await f.worker.register();
   expect(f.worker.agentCard.payload.description).toContain('Monthly intake closed');
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(monthlyResetAt(base)));
+  vi.setSystemTime(Date.parse(monthlyResetAt(beforeMonthEnd)));
   await f.worker.register();
   expect(f.worker.agentCard.payload.description).toBe('Sealbridge worker');
   expect(verifySignedAgentCard(f.worker.agentCard)).toBe(true);
-  clock.mockRestore();
 });
 it('counts usage from failed tasks and rejects tampered signed accounting', async () => {
   vi.setSystemTime(beforeMonthEnd);
@@ -535,6 +534,7 @@ it('can reconcile the budget of a pre-release signed v1 unfinished row', () => {
       previous: null,
     },
     f.owner,
+    at,
   );
   writeFileSync(file, JSON.stringify(begin) + '\n', { mode: 0o600 });
   const c = new MonthlyCostCounter(file, f.owner, () => beforeMonthEnd);
@@ -581,6 +581,7 @@ it('keeps only the approved price and writes the module without a BOM', () => {
 });
 
 it('passkey maximum reservations share prior spend and live legacy budgets, persist across brokers, and reset at UTC rollover', () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture(0.001),
     costBudget = { maxInputTokens: 1000, maxOutputTokens: 1000 };
   const counter = new MonthlyCostCounter(path(f), f.owner);
