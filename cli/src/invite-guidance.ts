@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SavedInvite } from '@acp/runtime';
 import { normalizeRelayUrl } from '@acp/runtime';
-import { validateRelayEndpointUrl } from '@acp/core';
+import { terminalText as coreTerminalText, validateRelayEndpointUrl } from '@acp/core';
 import type { InviteOutput } from './invite-output.js';
 import { cliName } from './distribution.js';
 
-const nonDisplay = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 export function terminalText(value: string): string {
-  return value.replace(new RegExp(nonDisplay.source, 'gu'), ' ');
+  return coreTerminalText(value);
 }
 
 const omitted = {
@@ -17,7 +16,7 @@ const omitted = {
 
 function guidanceRelay(value: string, allowPrivateRelay: boolean): string | undefined {
   try {
-    if (nonDisplay.test(value) || /[\s\\]/u.test(value)) return;
+    if (coreTerminalText(value) !== value || /[\s\\]/u.test(value)) return;
     validateRelayEndpointUrl(value, { allowPrivateRelay });
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
@@ -78,7 +77,7 @@ export function guidanceCommand(
     !args ||
     [cliName, ...args].some(
       (value) =>
-        nonDisplay.test(value) ||
+        coreTerminalText(value) !== value ||
         /[\u2018-\u201f]/u.test(value) ||
         (platform === 'win32' && value.includes('"')),
     )

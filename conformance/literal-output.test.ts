@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { literalJson, literalText, literalValue } from '../cli/src/literal-output.js';
 import { approvalSummary } from '../cli/src/approval-summary.js';
 import { formatCliError } from '../cli/src/error-messages.js';
-import { digest, generateKeyPair } from '../packages/core/src/index.js';
+import { digest, generateKeyPair, terminalText } from '../packages/core/src/index.js';
 import {
   McpFormApprovalProvider,
   InteractiveCliApprovalProvider,
@@ -13,6 +13,22 @@ import {
 import { PassThrough } from 'node:stream';
 const sample = 'alpha\t beta\r\ngamma\u0085delta\u2028epsilon\u2029zeta\u2066eta\u2069';
 const noControls = (text: string) => assert.doesNotMatch(text, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+
+test('terminal text replaces the same display controls that literal JSON escapes', () => {
+  const controls = '\u0000\t\n\u001b\u007f\u009b\u202e\u2028\u2029\u{e0001}';
+  const plain = '日本語 😀  ';
+  const value = plain + controls + plain;
+  assert.equal(terminalText(value), plain + ' '.repeat([...controls].length) + plain);
+
+  const json = literalJson(value);
+  assert.equal(JSON.parse(json), value);
+  assert.equal(json.replace(/\\(?:u[0-9a-f]{4}|[tn])/g, '').slice(1, -1), plain + plain);
+});
+
+test('terminal text preserves isolated surrogates', () => {
+  const value = '\ud800 \udc00';
+  assert.equal(terminalText(value), value);
+});
 
 test('JSON keeps nested values, types, property names and structure', () => {
   const value = { [sample]: [sample, 2, true, false, null, { empty: '' }] };
