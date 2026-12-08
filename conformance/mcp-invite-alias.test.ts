@@ -155,7 +155,10 @@ it('sees CLI imports in a live MCP process and settles reference-only calls with
     ['https://sealbridge.app/i#' + token, '--alias', 'reviewer'],
     identityOptions,
   );
-  const { verificationNumber, relayContacted, ...imported } = JSON.parse(log.mock.calls.at(-1)![0]);
+  const { verificationNumber, relayContacted, nextSteps, ...imported } = JSON.parse(
+    log.mock.calls.at(-1)![0],
+  );
+  expect(nextSteps.delegate.args.slice(0, 3)).toEqual(['delegate', '--to', 'reviewer']);
   expect(verificationNumber).toMatch(/^\d{6}$/);
   expect(relayContacted).toBe(false);
   expect(Object.keys(imported)).toHaveLength(11);

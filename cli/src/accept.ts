@@ -6,7 +6,32 @@ import { digest, parseAndVerifyInviteToken, inviteLinkVerificationNumber } from 
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { InviteStore, inspectStoredIdentity, resolveStoredIdentity } from '@acp/runtime';
-import type { IdentityStoreOptions, InviteStoreOptions } from '@acp/runtime';
+import type { IdentityStoreOptions, InviteStoreOptions, SavedInvite } from '@acp/runtime';
+import { acceptNextSteps, formatAcceptNextSteps, terminalText } from './invite-guidance.js';
+
+function printAccepted(
+  result: Parameters<typeof acceptNextSteps>[0] & {
+    verificationNumber: string;
+    relayContacted: boolean;
+    connectionState?: string;
+  },
+  allowPrivateRelay: boolean,
+  options: AcceptOptions,
+  saved: SavedInvite = result,
+): void {
+  const nextSteps = acceptNextSteps(saved, allowPrivateRelay);
+  console.log(literalJson({ ...result, nextSteps }));
+  const output = options.output ?? process.stderr;
+  if (!(output as Writable & { isTTY?: boolean }).isTTY) return;
+  const peer = JSON.stringify(terminalText(result.displayName));
+  const state = result.connectionState ?? 'imported locally / ローカルに保存';
+  output.write(
+    `Invitation / 招待: ${peer}\nOwner / 接続先: ${terminalText(result.ownerDid)}\nSaved invite / 保存した招待名: ${terminalText(saved.alias)}\nStatus / 状態: ${terminalText(state)}\nVerification number / 確認番号: ${terminalText(result.verificationNumber)}\n` +
+      'Compare this number with the sender through a separate conversation.\n別の連絡手段で送り手と確認番号を照合してください。\n' +
+      formatAcceptNextSteps(nextSteps) +
+      '\n',
+  );
+}
 
 interface AcceptOptions extends InviteStoreOptions, IdentityStoreOptions {
   connectImmediately?: boolean;
@@ -95,7 +120,7 @@ async function paste(options: AcceptOptions): Promise<string> {
     });
   });
 }
-/** User-operated import. Only short links contact the relay; import grants no consent. */
+/** User-operated import. Short links retain their connection handshake, never work permission. */
 export async function acceptCommand(
   command: 'accept' | 'invites',
   args: string[],
@@ -105,7 +130,7 @@ export async function acceptCommand(
     console.log(
       USAGE +
         (command === 'accept'
-          ? '\n--stdin reads one link from a pipe or file until EOF (68 KiB, 10 seconds); TTY input is rejected. Use --paste at a terminal. Output is token-free JSON with verificationNumber and relayContacted. --no-network refuses short links requiring relay access.\n--allow-private-relay permits loopback/private relay invitations for this import; blocked by default.'
+          ? '\n--stdin reads one link from a pipe or file until EOF (68 KiB, 10 seconds); TTY input is rejected. Use --paste at a terminal. Output is token-free JSON with verificationNumber, relayContacted and nextSteps. Interactive output also shows verification and next-step guidance. Short links request a connection; long invitations are saved locally. Importing does not authorize work. Suggested commands are not executed. --no-network refuses short links requiring relay access.\n--allow-private-relay permits loopback/private relay invitations for this import; blocked by default.'
           : ''),
     );
     return;
@@ -158,7 +183,17 @@ export async function acceptCommand(
     const token = shortLink ? await claimInviteLink(link!, { ...options, relayPolicy }) : link!;
     const owner = await resolveStoredIdentity('requester', options);
     const result = await connectInvite(token, owner, { ...options, alias, relayPolicy });
-    console.log(literalJson({ ...result, relayContacted: true }));
+    // Connection naming can overwrite result.alias. Suggestions must target the
+    // saved invitation that invites list and confirm-invite actually resolve.
+    const saved = (await InviteStore.open(owner, { ...options, relayPolicy }))
+      .list()
+      .find((entry) => entry.workerRef === result.workerRef);
+    printAccepted(
+      { ...result, relayContacted: true },
+      allowPrivateRelay,
+      options,
+      saved ?? { ...result, alias: result.workerRef },
+    );
     return;
   }
   const invite = parseAndVerifyInviteToken(link!, options.now?.() ?? Date.now(), relayPolicy);
@@ -167,5 +202,9 @@ export async function acceptCommand(
   const result = await (
     await InviteStore.open(owner, { ...options, relayPolicy })
   ).import(link!, alias);
-  console.log(literalJson({ ...result, verificationNumber, relayContacted: shortLink }));
+  printAccepted(
+    { ...result, verificationNumber, relayContacted: shortLink },
+    allowPrivateRelay,
+    options,
+  );
 }

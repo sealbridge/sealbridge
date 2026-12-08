@@ -173,7 +173,10 @@ describe('imported invitation string storage', () => {
       approvalProvider: approve(local),
     });
     await acceptCommand('accept', [token, '--alias', 'reviewer'], options);
-    const { verificationNumber, relayContacted, ...saved } = JSON.parse(log.mock.calls.at(-1)![0]);
+    const { verificationNumber, relayContacted, nextSteps, ...saved } = JSON.parse(
+      log.mock.calls.at(-1)![0],
+    );
+    expect(nextSteps.delegate.args.slice(0, 3)).toEqual(['delegate', '--to', 'reviewer']);
     expect(verificationNumber).toMatch(/^\d{6}$/);
     expect(relayContacted).toBe(false);
     const store = await InviteStore.open(local, options),

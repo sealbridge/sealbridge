@@ -7,8 +7,8 @@ output for a shared code intended for multiple owners.
 
 [Invitations and local roles](invite-and-roles.md)
 
-`sealbridge invite create` still prints an offline `acp-invite:` token by
-default. To create a short link, use a relay with `inviteLinks: 1` capability:
+`sealbridge invite create` defaults to a short link. To require a short link,
+use a relay with `inviteLinks: 1` capability and explicitly select `--share link`:
 
 ```sh
 sealbridge invite create --share link --qr none
@@ -19,6 +19,18 @@ number, `linkRef`, and expiry. Compare the verification number with the recipien
 over a separate conversation. The default link lifetime is 24 hours; use
 `--link-expires-in` for 300–259200 seconds. Unless explicitly overridden with
 `--expires-in`, the inner token expires 24 hours after the link.
+
+With both stdout and stderr attached to a terminal, `invite create --share link`
+and `worker start` also print English and Japanese share messages on stderr.
+They use the locally selected sender name, the actual effective expiration,
+the usage limit and the exact invitation link. Share them only with the intended
+recipient. Short links allow one claim; worker startup invitations allow one
+new peer. Worker link refreshes print a new message with the new link and expiry.
+The copy tells the recipient to run `sealbridge accept --paste` and paste only
+the link after installing Sealbridge.
+The original stdout lines and metadata stay unchanged. Share messages are omitted
+when either stream is redirected or invitation output is `none`, `file:` or `fd:`;
+those destinations do not leak the invitation through this extra human output.
 
 `--output file:/absolute/private/directory/invitation.txt` and POSIX `--output
 fd:N` follow the worker invitation destination rules. Files must be new, and
@@ -40,12 +52,55 @@ nondefault relay is encoded as the optional `r` host field. Only short links
 contact the relay; the import result reports `relayContacted` and the
 verification number. `--no-network` refuses short links before relay access or
 identity creation, while existing long tokens and `/i#acp-invite:` links remain
-offline. A short-link import is stored as unconfirmed and still requires the
-existing owner connection confirmation. Importing grants no task approval.
+offline. Short-link `accept` retains the existing immediate connection handshake:
+it claims and saves the invitation, signs local connection consent and sends an
+offer. Its `connectionState` reports whether the peer has connected or is still
+pending. Long-token import only saves locally, without an offer or connection
+consent. Neither flow starts work or grants incoming work permission.
 
-The CLI checks relay capabilities and does not automatically fall back to a
-long token. Its unsupported-relay message explains that an older relay and a
-relay deliberately refusing the operation cannot be distinguished.
+Accept stdout remains one token-free JSON result, with an additive `nextSteps`
+object containing bilingual explanations, command strings and argument arrays.
+Interactive stderr also shows the peer and owner DID, saved invitation name,
+connection/import status, six-digit verification number and these suggestions.
+Compare the verification number with the sender through a separate conversation.
+Command strings use PowerShell quoting
+on Windows and POSIX shell quoting elsewhere; applications should use the argument
+arrays. Worker suggestions use validated, normalized relay addresses. Values
+unsuitable for command guidance produce a bilingual warning instead of a command
+or argument array. Human-readable fields use consistent terminal formatting.
+The examples suggest an interactive `delegate --to <alias>` using a
+`changes.diff` file. `invites list` shows the saved name used by the suggested
+`delegate` and `connections confirm-invite` commands, even when the connection
+has a different name. Short links already request a connection; the confirmation
+suggestion explains the locally saved long-invitation path.
+Before enabling reverse requests, wait for a connected record
+and inspect `connections list --role requester`. The suggested `connections allow <owner-DID>
+read-only --role requester` uses the DID to avoid an alias collision. Worker startup
+must listen on the same requester identity: the example uses `--also-requester`
+for unmigrated installations, with a separate command for an already migrated
+owner gateway. The Codex example requires an installed Codex CLI and
+`OPENAI_API_KEY` configured in the worker host environment, and explicitly opts
+into local PC access; existing owner approval settings still apply.
+These are suggestions only: accept runs none of the displayed commands, starts
+no worker and adds no permissions beyond its existing connection behavior.
+
+日本語: 対話端末では、招待を作成した側の名前・実際の有効期限・利用上限・リンクを含む
+英日両方の共有文を表示します。共有文は標準エラーに出し、リダイレクト時や別の招待出力先では
+表示しません。短いリンクの `accept` は従来どおり接続への同意を記録して申し込み、
+接続済みか保留中かを表示します。長いトークンの取り込みはローカル保存だけです。
+結果の JSON に追加する `nextSteps` と対話端末の案内は、依頼・逆向きの読み取り許可・
+ワーカー起動の提案だけです。表示したコマンドは実行せず、作業の許可や起動も行いません。
+同じアカウント・データディレクトリで実行し、逆向きの依頼には依頼者 ID で待ち受ける
+ワーカーが必要です。名前の衝突を避けるため、許可コマンドでは持ち主 DID を使います。
+共有文では `sealbridge accept --paste` を案内し、リンクだけを貼り付けます。
+受け取り後は接続先の持ち主 DID と6桁の確認番号を表示し、別の連絡手段での照合を案内します。
+依頼・接続確認の提案には、接続名と異なる場合も `invites list` にある実際の保存名を使います。
+逆向きの許可の前には `connections list --role requester` を確認します。
+
+The CLI checks relay capabilities. Explicit `--share link` does not fall back;
+the default may fall back to a long link with a warning. Its unsupported-relay
+message explains that an older relay and a relay deliberately refusing the
+operation cannot be distinguished.
 
 ```sh
 sealbridge invite links list
