@@ -51,6 +51,31 @@ export interface GatewayDeliveryOptions {
   timers?: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>;
 }
 const delays = [60_000, 300_000, 900_000, 3_600_000];
+const liveRetryDelays = [250, 500, 1_000];
+const admissionPollMs = 100;
+
+function senderIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Lack of permission is not evidence that the sender exited.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+function retryHint(error: unknown): number {
+  const detail = error as RelayAdmissionError;
+  return error instanceof Error &&
+    error.name === 'RelayAdmissionError' &&
+    detail.status === 429 &&
+    detail.code === 'RELAY_RETRY_LATER' &&
+    Number.isSafeInteger(detail.retryAfterMs) &&
+    detail.retryAfterMs! > 0 &&
+    detail.retryAfterMs! <= 3_600_000
+    ? detail.retryAfterMs!
+    : 0;
+}
 export function outboxRetryDelay(attemptCount: number): number {
   return delays[Math.min(Math.max(attemptCount - 1, 0), 3)];
 }
@@ -159,7 +184,7 @@ class GatewayDeliveryServiceImplementation {
       AbortSignal.any([this.controller.signal, ...(signal ? [signal] : [])]),
     );
   }
-  private buildBatch(prepared: readonly SignedEnvelope[], context: DeliveryContext) {
+  private buildBatch(prepared: readonly SignedEnvelope[], context: DeliveryContext, live = false) {
     const frames = structuredClone(prepared),
       c = structuredClone(context);
     const now = this.store.now(),
@@ -227,6 +252,7 @@ class GatewayDeliveryServiceImplementation {
       envelopeIds: records.map((r) => r.envelopeId),
       createdAt: now,
       committed: true as const,
+      ...(live && c.kind !== 'delivery-status' ? { senderPid: process.pid } : {}),
     };
     return { records, message, marker };
   }
@@ -343,7 +369,7 @@ class GatewayDeliveryServiceImplementation {
     context: DeliveryContext,
     signal?: AbortSignal,
   ): Promise<string[]> {
-    const batch = this.buildBatch(frames, context);
+    const batch = this.buildBatch(frames, context, true);
     let prepared = await this.store.prepareWrites(this.batchWrites(batch));
     try {
       // A concurrent writer (another process closing a held attempt) changes the
@@ -405,13 +431,29 @@ class GatewayDeliveryServiceImplementation {
       this.report(error);
     }
   }
+  /** An interrupted wire relinquishes its pending batch to background recovery. */
+  async releasePreparedBatch(batchId: string): Promise<void> {
+    try {
+      await retryDeliveryBusy(async () => {
+        await this.store.prepare();
+        this.store.transaction(() => {
+          const marker = this.store.read('batches', batchId);
+          if (marker?.senderPid !== process.pid) return;
+          delete marker.senderPid;
+          this.store.write('batches', batchId, marker);
+        });
+      });
+    } catch (error) {
+      this.report(error);
+    }
+  }
   async drainDue(signal?: AbortSignal): Promise<void> {
     const combined = AbortSignal.any([this.controller.signal, ...(signal ? [signal] : [])]);
     for (const r of await this.ordered(combined)) {
       await new Promise<void>((resolve) => setImmediate(resolve));
       combined.throwIfAborted();
       try {
-        await this.attempt(r.envelopeId, combined);
+        if (r.state === 'pending') await this.attempt(r.envelopeId, combined, 'recovery');
       } catch (error) {
         this.report(error);
       }
@@ -451,7 +493,13 @@ class GatewayDeliveryServiceImplementation {
           this.terminalErrors.get(envelopeId) ??
           deliveryError(r.lastError ?? 'OUTBOX_DEADLINE_EXPIRED')
         );
-      await this.attempt(envelopeId, combined);
+      const now = this.store.now();
+      const leaseWait = Math.min(r.lease?.until ?? now, r.deliveryDeadline) - now;
+      if (leaseWait > 0) {
+        await this.sleep(Math.min(admissionPollMs, leaseWait), combined);
+        continue;
+      }
+      await this.attempt(envelopeId, combined, 'foreground');
       const next = this.store.read('outbox', envelopeId);
       if (next?.state === 'pending') {
         const blockers = await this.retryBusy(combined, () =>
@@ -469,7 +517,11 @@ class GatewayDeliveryServiceImplementation {
             ),
           ),
         );
-        await this.sleep(Math.max(1, time - this.store.now()), combined);
+        const delay = Math.max(1, time - this.store.now());
+        await this.sleep(
+          next.lease || blockers.length ? Math.min(admissionPollMs, delay) : delay,
+          combined,
+        );
       }
     }
   }
@@ -488,20 +540,30 @@ class GatewayDeliveryServiceImplementation {
     );
   }
 
-  private attempt(id: string, signal: AbortSignal): Promise<void> {
+  private attempt(
+    id: string,
+    signal: AbortSignal,
+    mode?: 'foreground' | 'recovery',
+  ): Promise<void> {
     const prior = this.attempts.get(id);
     if (prior) return prior;
-    const run = this.attemptOnce(id, signal).finally(() => this.attempts.delete(id));
+    const run = this.attemptOnce(id, signal, mode).finally(() => this.attempts.delete(id));
     this.attempts.set(id, run);
     return run;
   }
-  private async attemptOnce(id: string, signal: AbortSignal): Promise<void> {
+  private async attemptOnce(
+    id: string,
+    signal: AbortSignal,
+    mode?: 'foreground' | 'recovery',
+  ): Promise<void> {
     await this.prepare(signal);
     const holderId = randomUUID();
     const claimed = await this.retryBusy(signal, () =>
       this.store.transaction(() => {
         const r = this.store.read('outbox', id);
         if (!r || r.state !== 'pending') return;
+        const senderPid = mode && this.store.read('batches', r.batchId)?.senderPid;
+        if (mode === 'recovery' && senderPid && senderIsAlive(senderPid)) return;
         const batch = this.store.committed(r.batchId);
         if (!batch.length) return;
         const now = this.store.now();
@@ -543,10 +605,14 @@ class GatewayDeliveryServiceImplementation {
         };
         // A lost lease or attempt counter only repeats the same immutable envelope.
         this.store.write('outbox', id, next);
-        return next;
+        return {
+          record: next,
+          quickRetry: mode === 'foreground' && senderPid === process.pid && r.attemptCount === 0,
+        };
       }),
     );
     if (!claimed) return;
+    const { record, quickRetry } = claimed;
     let error: unknown,
       admitted = false,
       relayDid: string | undefined;
@@ -554,24 +620,47 @@ class GatewayDeliveryServiceImplementation {
       const ceiling = Math.min(
         this.options.requestTimeoutMs ?? 45_000,
         45_000,
-        claimed.deliveryDeadline - this.store.now(),
+        record.deliveryDeadline - this.store.now(),
       );
       const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, ceiling))]);
       await relayDeadline(
         (async () => {
-          attemptSignal.throwIfAborted();
-          await this.options.assertSendAllowed?.(structuredClone(claimed));
-          attemptSignal.throwIfAborted();
-          if (claimed.kind === 'delivery-status' && !this.recipientStatus.dispatchAllowed(claimed))
-            throw deliveryError('DELIVERY_STATUS_NOT_SUPPORTED');
-          const relay = await this.options.resolveTransport(claimed.relayUrl, this.owner);
-          attemptSignal.throwIfAborted();
-          if (this.store.now() >= claimed.deliveryDeadline)
-            throw deliveryError('OUTBOX_DEADLINE_EXPIRED');
-          if (claimed.kind === 'delivery-status' && !this.recipientStatus.dispatchAllowed(claimed))
-            throw deliveryError('DELIVERY_STATUS_NOT_SUPPORTED');
-          await relay.send(structuredClone(claimed.envelope));
-          relayDid = relay.getDeliveryStatusPin?.(claimed.envelopeId);
+          // All quick retries share one lease and one request time ceiling.
+          for (let retry = 0; ; retry++) {
+            attemptSignal.throwIfAborted();
+            if (retry) {
+              const current = this.store.read('outbox', id);
+              if (current?.state !== 'pending' || current.lease?.holderId !== holderId) return;
+            }
+            await this.options.assertSendAllowed?.(structuredClone(record));
+            attemptSignal.throwIfAborted();
+            if (record.kind === 'delivery-status' && !this.recipientStatus.dispatchAllowed(record))
+              throw deliveryError('DELIVERY_STATUS_NOT_SUPPORTED');
+            try {
+              const relay = await this.options.resolveTransport(record.relayUrl, this.owner);
+              attemptSignal.throwIfAborted();
+              if (this.store.now() >= record.deliveryDeadline)
+                throw deliveryError('OUTBOX_DEADLINE_EXPIRED');
+              if (
+                record.kind === 'delivery-status' &&
+                !this.recipientStatus.dispatchAllowed(record)
+              )
+                throw deliveryError('DELIVERY_STATUS_NOT_SUPPORTED');
+              await relay.send(structuredClone(record.envelope));
+              relayDid = relay.getDeliveryStatusPin?.(record.envelopeId);
+              return;
+            } catch (error) {
+              const delay = liveRetryDelays[retry];
+              if (
+                !quickRetry ||
+                !delay ||
+                !isTransientRelayError(error) ||
+                retryHint(error) > delay
+              )
+                throw error;
+              await this.sleep(delay, attemptSignal);
+            }
+          }
         })(),
         Math.max(1, ceiling),
         signal,
@@ -615,20 +704,9 @@ class GatewayDeliveryServiceImplementation {
           return;
         } else {
           r.lastError = errorCode(error);
-          const detail = error as RelayAdmissionError;
-          const hint =
-            error instanceof Error &&
-            error.name === 'RelayAdmissionError' &&
-            detail.status === 429 &&
-            detail.code === 'RELAY_RETRY_LATER' &&
-            Number.isSafeInteger(detail.retryAfterMs) &&
-            detail.retryAfterMs! > 0 &&
-            detail.retryAfterMs! <= 3_600_000
-              ? detail.retryAfterMs!
-              : 0;
           r.nextAttemptAt = Math.min(
             r.deliveryDeadline,
-            now + Math.max(outboxRetryDelay(r.attemptCount), hint),
+            now + Math.max(outboxRetryDelay(r.attemptCount), retryHint(error)),
           );
         }
         // Admission and retry scheduling may be replayed after interruption; enqueue remains published.

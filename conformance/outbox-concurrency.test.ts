@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { waitForRelayRetry } from '../packages/relay/src/retry.js';
 import { InMemoryRelay } from '../packages/relay/src/index.js';
 import { parseJsonl, verifyAudit } from '../packages/ledger/src/index.js';
 import {
@@ -28,6 +29,110 @@ function fixture() {
   cleanups.push(f.cleanup);
   return f;
 }
+
+it('observes admission by a second gateway before its recovery lease expires', async () => {
+  const f = fixture(),
+    p = f.prepare();
+  let markSending!: () => void;
+  let releaseSend!: () => void;
+  const sending = new Promise<void>((resolve) => (markSending = resolve));
+  const release = new Promise<void>((resolve) => (releaseSend = resolve));
+  const a = f.restart(f.owner, {
+    now: Date.now,
+    sleep: (ms, signal) => {
+      releaseSend();
+      return waitForRelayRetry(ms, signal);
+    },
+  });
+  const b = f.restart(f.owner, {
+    now: Date.now,
+    resolveTransport: () => ({
+      ...f.relay,
+      send: async (envelope) => {
+        markSending();
+        await release;
+        await f.relay.send(envelope);
+      },
+    }),
+  });
+  // An existing batch without a live owner is still eligible for recovery.
+  const [id] = a.enqueue(p.frames, p.context);
+  const drain = b.drainDue();
+  try {
+    await sending;
+    await a.sendPrepared(id, AbortSignal.timeout(2_000));
+    expect(a.store.read('outbox', id)?.state).toBe('admitted');
+    expect(f.posted).toEqual(p.frames);
+  } finally {
+    releaseSend();
+    await drain;
+  }
+});
+
+it('skips a live sender at startup and recovers its batch after the sender exits', async () => {
+  const f = fixture(),
+    p = f.prepare(true);
+  const outbox = new URL('../packages/runtime/dist/outbox.js', import.meta.url).href;
+  const child = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { GatewayDeliveryService } from ${JSON.stringify(outbox)};
+       let input = '';
+       for await (const chunk of process.stdin) input += chunk;
+       const { owner, identityOptions, frames, context } = JSON.parse(input);
+       const service = new GatewayDeliveryService(owner, { identityOptions, resolveTransport() {} });
+       await service.enqueuePrepared(frames, context);
+       process.send('published');
+       process.on('message', () => process.disconnect());`,
+    ],
+    { stdio: ['pipe', 'ignore', 'inherit', 'ipc'] },
+  );
+  const exit = once(child, 'exit');
+  try {
+    const ready = once(child, 'message', { signal: AbortSignal.timeout(3_000) });
+    child.stdin!.end(JSON.stringify({ owner: f.owner, identityOptions: f.identityOptions, ...p }));
+    expect((await ready)[0]).toBe('published');
+    const first = f.service.store.read('outbox', p.first.payload.envelopeId)!;
+    expect(f.service.store.read('batches', first.batchId)?.senderPid).toBe(child.pid);
+    f.setNow(first.nextAttemptAt);
+    await f.service.start();
+    await f.service.drainDue();
+    expect(f.posted).toEqual([]);
+    child.send('exit');
+    expect(await exit).toEqual([0, null]);
+    await f.service.drainDue();
+    expect(f.posted).toEqual(p.frames);
+    await f.service.drainDue();
+    expect(f.posted).toEqual(p.frames);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exit;
+  }
+});
+
+it('retries a live send quickly before starting the persistent backoff', async () => {
+  const f = fixture(),
+    p = f.prepare(true);
+  const attempts: string[] = [];
+  const service = f.restart(f.owner, {
+    resolveTransport: () => ({
+      ...f.relay,
+      send(envelope) {
+        attempts.push(envelope.payload.envelopeId);
+        if (attempts.length <= 5) throw new Error('RELAY_REJECTED: 503');
+        return f.relay.send(envelope);
+      },
+    }),
+  });
+  const [first, audit] = await service.enqueuePrepared(p.frames, p.context);
+  await service.sendPrepared(first);
+  await service.sendPrepared(audit);
+  expect(attempts).toEqual([first, first, first, first, first, first, audit]);
+  expect(f.sleeps).toEqual([250, 500, 1_000, 60_000, 300_000]);
+  expect(f.posted).toEqual(p.frames);
+});
 
 it('retries an atomic replacement between private-file stat and open without treating valid bytes as corruption', () => {
   const f = fixture(),
