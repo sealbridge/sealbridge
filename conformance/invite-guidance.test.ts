@@ -66,7 +66,7 @@ it.each([
     const executeTask = vi.fn(async () => ({}));
     const worker = new WorkerNode({
       owner,
-      name: 'Bob ボブ\u202e',
+      name: 'Bob ボブ\u202e\u001b\u007f\u009b\u2028',
       identityOptions,
       relay: new HttpRelayClient('https://relay.example', fetcher, owner),
       relayUrl: 'https://relay.example',
@@ -129,7 +129,7 @@ it.each([
       if (!explicitAlias) expect(result.alias).not.toBe(saved.alias);
       expect(result.verificationNumber).toMatch(/^\d{6}$/);
       expect(human).toContain('Bob ボブ');
-      expect(human).not.toMatch(/[\p{Cf}\p{Zl}\p{Zp}]/u);
+      expect(human.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
       expect(human).toContain(result.verificationNumber);
       expect(human).toContain('確認番号');
       expect(human).toContain(owner.did);
@@ -254,8 +254,8 @@ function savedForGuidance(relayUrl = 'https://relay.example') {
     workerRef: 'saved:ref',
     alias: 'reviewer',
     displayName: 'Reviewer',
-    ownerDid: 'did:key:example',
-    agentDid: 'did:key:example',
+    ownerDid: 'did:key:z123',
+    agentDid: 'did:key:z123',
     relayUrl,
     importedAt: '',
     effectiveExpiresAt: '',
@@ -285,6 +285,8 @@ it.each([
   'https://relay.example/%0Ateam',
   'https://relay.example/%E2%80%AEteam',
   'ftp://relay.example/team',
+  'ws://relay.example/team',
+  'wss://relay.example/team',
   'https://relay_example/team',
   'https://relay.example:0/team',
   'https://relay.example:70000/team',
@@ -305,6 +307,37 @@ it.each([
   expect(rendered).not.toContain('sealbridge worker start');
   expect(rendered).toContain('Command omitted');
   expect(rendered).not.toContain(relay);
+});
+
+it('omits only the commands that use an invalid alias or owner DID', () => {
+  const saved = savedForGuidance();
+  const invalidAlias = acceptNextSteps({ ...saved, alias: '--reviewer' }, false);
+  const invalidOwner = acceptNextSteps({ ...saved, ownerDid: '--role' }, false);
+  for (const step of [
+    invalidAlias.delegate,
+    invalidAlias.connect,
+    invalidOwner.allowReverseRequests,
+  ]) {
+    expect(step.command).toBeUndefined();
+    expect(step.args).toBeUndefined();
+    expect(step.warning?.en).toContain('Command omitted');
+  }
+  expect(invalidAlias.allowReverseRequests.args).toContain(saved.ownerDid);
+  expect(invalidOwner.delegate.args).toContain(saved.alias);
+  expect(invalidOwner.connect.args).toContain(saved.alias);
+
+  const workerRef = 'saved:' + 'a'.repeat(64);
+  const steps = acceptNextSteps({ ...saved, alias: workerRef, workerRef }, false);
+  expect(steps.delegate.args).toContain(workerRef);
+  expect(steps.connect.args).toContain(workerRef);
+});
+
+it('omits guidance arguments containing double quotes on Windows', () => {
+  const args = ['example', 'team "name"'];
+  expect(guidanceCommand(args, 'win32')).toEqual({
+    warning: expect.objectContaining({ en: expect.stringContaining('Command omitted') }),
+  });
+  expect(guidanceCommand(args, 'linux').args).toEqual(args);
 });
 
 it.each(['win32', 'linux'] as const)('formats ordinary quoted arguments for %s', (platform) => {

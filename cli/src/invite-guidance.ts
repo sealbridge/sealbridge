@@ -20,6 +20,7 @@ function guidanceRelay(value: string, allowPrivateRelay: boolean): string | unde
     if (nonDisplay.test(value) || /[\s\\]/u.test(value)) return;
     validateRelayEndpointUrl(value, { allowPrivateRelay });
     const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
     if (url.search || url.hash || (url.port && Number(url.port) < 1)) return;
     if (
       !url.hostname.startsWith('[') &&
@@ -75,7 +76,12 @@ export function guidanceCommand(
   // Curly quotation marks are shell delimiters on PowerShell too.
   if (
     !args ||
-    [cliName, ...args].some((value) => nonDisplay.test(value) || /[\u2018-\u201f]/u.test(value))
+    [cliName, ...args].some(
+      (value) =>
+        nonDisplay.test(value) ||
+        /[\u2018-\u201f]/u.test(value) ||
+        (platform === 'win32' && value.includes('"')),
+    )
   )
     return { warning: omitted };
   const quote = (value: string) =>
@@ -88,6 +94,8 @@ export function guidanceCommand(
 }
 
 export function acceptNextSteps(saved: SavedInvite, allowPrivateRelay: boolean) {
+  const validAlias = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|saved:[a-f0-9]{64})$/.test(saved.alias);
+  const validOwnerDid = /^did:key:z[1-9A-HJ-NP-Za-km-z]+$/.test(saved.ownerDid);
   const network = allowPrivateRelay ? ['--allow-private-relay'] : [];
   const relay = guidanceRelay(saved.relayUrl, allowPrivateRelay);
   const worker =
@@ -105,35 +113,38 @@ export function acceptNextSteps(saved: SavedInvite, allowPrivateRelay: boolean) 
       ja: '保存した招待名を確認できます。以下の依頼には、この招待の保存名を使います。',
     },
     delegate: {
-      ...guidanceCommand([
-        'delegate',
-        '--to',
-        saved.alias,
-        '--title',
-        'Code review',
-        '--description',
-        'Review this diff',
-        '--input-file',
-        'changes.diff',
-        ...network,
-      ]),
+      ...guidanceCommand(
+        validAlias
+          ? [
+              'delegate',
+              '--to',
+              saved.alias,
+              '--title',
+              'Code review',
+              '--description',
+              'Review this diff',
+              '--input-file',
+              'changes.diff',
+              ...network,
+            ]
+          : undefined,
+      ),
       en: 'Save the diff as changes.diff, then run in an interactive terminal and review the send approval. The peer and its model provider can read the code.',
       ja: '差分を changes.diff に保存し、対話端末で実行して送信を承認してください。相手とモデル提供者はコードを読みます。',
     },
     connect: {
-      ...guidanceCommand(['connections', 'confirm-invite', saved.alias, ...network]),
+      ...guidanceCommand(
+        validAlias ? ['connections', 'confirm-invite', saved.alias, ...network] : undefined,
+      ),
       en: 'For a locally saved long invitation, explicitly confirm a connection in an interactive terminal without sending a task. Short links already request a connection. Wait for the peer before enabling reverse requests.',
       ja: '長い招待をローカル保存した場合は、対話端末で作業を送らず明示的に接続を確認できます。短いリンクは既に接続を申し込んでいます。逆向きの依頼を許可する前に相手の応答を待ってください。',
     },
     allowReverseRequests: {
-      ...guidanceCommand([
-        'connections',
-        'allow',
-        saved.ownerDid,
-        'read-only',
-        '--role',
-        'requester',
-      ]),
+      ...guidanceCommand(
+        validOwnerDid
+          ? ['connections', 'allow', saved.ownerDid, 'read-only', '--role', 'requester']
+          : undefined,
+      ),
       en: 'Optional, only after a connection is recorded: allow read-only requests from this peer. The owner DID avoids alias collisions. Check connections list --role requester first.',
       ja: '任意。接続が記録された後だけ、この相手からの読み取り専用の依頼を許可します。名前の衝突を避けるため持ち主 DID を使います。先に connections list --role requester で確認してください。',
     },
