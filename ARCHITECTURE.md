@@ -391,6 +391,7 @@ weaker sandbox. `sandboxBoundary` on the attestation records `nodePermissionFlag
 Command/CLI adapters are trusted host executables with environment and workspace
 hygiene, not the restricted JavaScript sandbox; attestations identify that
 distinction.
+`McpClientAdapter` starts its stdio MCP server with the `command` and `args` that the embedding code passes; pass only values the host owner chose, never text from a peer, a task or other untrusted input.
 
 The original schemas, exports and 169 M0/M1 conformance tests are retained.
 Session payloads are encrypted to the recipient `did:key` with ephemeral X25519,
