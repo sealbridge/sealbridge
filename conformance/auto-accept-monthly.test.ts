@@ -39,6 +39,7 @@ vi.mock('node:fs', async (original) => {
     appendFileSync: vi.fn(fs.appendFileSync),
   };
 });
+const beforeMonthEnd = Date.parse('2026-12-31T23:59:59.900Z');
 const budget = { maxInputTokens: 100, maxOutputTokens: 100 };
 beforeEach(async () => {
   const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
@@ -48,6 +49,7 @@ beforeEach(async () => {
 });
 const fixtures: ReturnType<typeof admissionFixture>[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   fixtures.splice(0).forEach((f) => f.cleanup());
 });
@@ -75,6 +77,7 @@ function path(f: ReturnType<typeof fixture>) {
   );
 }
 it('finishes a task at the cap, retains a signed discoverable closed card, and refuses new work before approval', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
   await f.worker.register();
   expect((await f.attempt())[0].status).toBe('fulfilled');
@@ -118,6 +121,7 @@ it('resets exactly at the first 00:00 UTC including December and leap years, per
   expect(monthlyResetAt(Date.parse('2028-02-29T23:59:59Z'))).toBe('2028-03-01T00:00:00.000Z');
 });
 it('allows already running tasks to finish after another reaches the cap and counts their overshoot', () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
   const c = new MonthlyCostCounter(path(f), f.owner);
   c.begin(0.000005, 'one', 'gpt-6-luna', budget);
@@ -153,6 +157,7 @@ it.each(['corrupt', 'unreadable', 'locked', 'unwritable', 'deleted'] as const)(
   },
 );
 it('uses the maximum budget after missing usage and continues accepting tasks', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture(1);
   f.execute.mockImplementation(async (c: any) => c.input as never);
   expect((await f.attempt())[0].status).toBe('fulfilled');
@@ -168,6 +173,7 @@ it('uses the maximum budget after missing usage and continues accepting tasks', 
   expect(f.execute).toHaveBeenCalledTimes(2);
 });
 it('fails closed for a failed storage write, then recovers without uncertain-usage poisoning', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture(1);
   const file = path(f);
   const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
@@ -209,6 +215,7 @@ it('refreshes a closed card on the next UTC month without withdrawing it', async
   clock.mockRestore();
 });
 it('counts usage from failed tasks and rejects tampered signed accounting', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
   f.execute.mockImplementation(async (c: any) => {
     c.reportUsage({ inputTokens: 10, outputTokens: 8 });
@@ -226,6 +233,7 @@ it('counts usage from failed tasks and rejects tampered signed accounting', asyn
   );
 });
 it('settles a crashed process at its saved maximum budget without poisoning later admissions', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture(1);
   const result = spawnSync(
     process.execPath,
@@ -234,11 +242,12 @@ it('settles a crashed process at its saved maximum budget without poisoning late
       '-e',
       `
     import { MonthlyCostCounter } from './packages/runtime/dist/monthly-limit.js';
-    const c = new MonthlyCostCounter(process.argv[1], JSON.parse(process.argv[2]));
+    const c = new MonthlyCostCounter(process.argv[1], JSON.parse(process.argv[2]), () => Number(process.argv[3]));
     c.begin(20, 'crashed', 'gpt-6-luna', { maxInputTokens: 100, maxOutputTokens: 100 });
   `,
       path(f),
       JSON.stringify(f.owner),
+      String(beforeMonthEnd),
     ],
     { cwd: process.cwd() },
   );
@@ -340,6 +349,7 @@ function journal(f: ReturnType<typeof fixture>) {
 it.each([false, true])(
   'settles earlyCancel using reported tokens or saved maximum (reported=%s)',
   async (reported) => {
+    vi.setSystemTime(beforeMonthEnd);
     const f = fixture(1);
     const controller = new AbortController();
     let aborted = false;
@@ -368,6 +378,7 @@ it.each([false, true])(
 it.each([false, true])(
   'settles a task timeout without blocking the next task (reported=%s)',
   async (reported) => {
+    vi.setSystemTime(beforeMonthEnd);
     const f = fixture(1);
     f.worker.options.taskTimeoutMs = 1000;
     f.execute.mockImplementation(async (c: any) => {
@@ -396,6 +407,7 @@ it.each([false, true])(
 it.each([false, true])(
   'settles a budget overrun without poisoning admissions (reported=%s)',
   async (reported) => {
+    vi.setSystemTime(beforeMonthEnd);
     const f = fixture(1);
     f.execute.mockImplementation(async (c: any) => {
       if (reported) c.reportUsage({ inputTokens: 10, outputTokens: 8 });
@@ -414,6 +426,7 @@ it.each([false, true])(
   },
 );
 it('counts human-approved work in the same worker-wide cap', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
   f.worker.autoAccept.enabled = false;
   expect((await f.attempt(f.worker.invite()))[0].status).toBe('fulfilled');
@@ -428,6 +441,7 @@ it('uses standard fixed text by default and trial guidance only for an explicit 
   const normal = new PeerRejectedError({ code: 'MONTHLY_LIMIT_REACHED', reason: 'EVIL' });
   expect(normal.message).not.toContain('trial reviewer');
   expect(normal.message).not.toContain('sealbridge demo');
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
   f.worker.autoAccept.limits.monthlyLimitMessage = 'trial-reviewer';
   expect((await f.attempt())[0].status).toBe('fulfilled');
@@ -472,6 +486,7 @@ it('archives the prior month and starts a signed checkpoint, then appends withou
   expect(() => new MonthlyCostCounter(path(f), f.owner, () => now).check(1)).not.toThrow();
 });
 it('settles a crashed call with reported usage exactly once', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture(1);
   const result = spawnSync(
     process.execPath,
@@ -480,12 +495,13 @@ it('settles a crashed call with reported usage exactly once', async () => {
       '-e',
       `
     import { MonthlyCostCounter } from './packages/runtime/dist/monthly-limit.js';
-    const c = new MonthlyCostCounter(process.argv[1], JSON.parse(process.argv[2]));
+    const c = new MonthlyCostCounter(process.argv[1], JSON.parse(process.argv[2]), () => Number(process.argv[3]));
     c.begin(20, 'crashed-reported', 'gpt-6-luna', { maxInputTokens: 100, maxOutputTokens: 100 });
     c.usage('crashed-reported', 'gpt-6-luna', 10, 8);
   `,
       path(f),
       JSON.stringify(f.owner),
+      String(beforeMonthEnd),
     ],
     { cwd: process.cwd() },
   );
@@ -503,7 +519,7 @@ it('can reconcile the budget of a pre-release signed v1 unfinished row', () => {
   const f = fixture();
   const file = path(f);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const at = new Date().toISOString();
+  const at = new Date(beforeMonthEnd).toISOString();
   // Owner-controlled recovery restores signed data, never deletes spending history.
   const begin = signPayload(
     {
@@ -521,13 +537,14 @@ it('can reconcile the budget of a pre-release signed v1 unfinished row', () => {
     f.owner,
   );
   writeFileSync(file, JSON.stringify(begin) + '\n', { mode: 0o600 });
-  const c = new MonthlyCostCounter(file, f.owner);
+  const c = new MonthlyCostCounter(file, f.owner, () => beforeMonthEnd);
   c.reconcileTask('legacy', budget);
   expect(() => c.check(1)).not.toThrow();
   expect(journal(f).reduce((n, e) => n + e.nanoUsd, 0)).toBe(60000);
 });
 
 it('counts reported token overruns instead of replacing them with a maximum estimate', async () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture(1);
   f.execute.mockImplementation(async (c: any) => {
     c.reportUsage({ inputTokens: 101, outputTokens: 8 });
@@ -543,6 +560,7 @@ it('counts reported token overruns instead of replacing them with a maximum esti
   expect((await f.attempt())[0].status).toBe('fulfilled');
 });
 it('reconstructs missing tasks after a backup restore without erasing spending or double counting', () => {
+  vi.setSystemTime(beforeMonthEnd);
   const f = fixture();
   const c = new MonthlyCostCounter(path(f), f.owner);
   c.begin(1, 'saved', 'gpt-6-luna', budget);
