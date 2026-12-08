@@ -106,6 +106,26 @@ it('imports and lists/removes locally without printing invitation material', asy
   expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({ removed: false });
   expect(JSON.stringify(log.mock.calls)).not.toContain(token);
 });
+it('escapes terminal formatting characters in accept stdout JSON', async () => {
+  const displayName = 'Display \u009b \u202e \u2028 \u007f';
+  const owner = generateKeyPair();
+  const card = createSignedAgentCard(
+    { name: displayName, agentDid: owner.did, relayEndpoint: 'https://relay.example', skills: [] },
+    owner,
+  );
+  const invite = createInviteToken({ agentCard: card, expiresInSeconds: 60 }, owner);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  await acceptCommand('accept', [invite, '--alias', 'reviewer'], options);
+
+  expect(log).toHaveBeenCalledOnce();
+  const stdout = log.mock.calls[0]![0];
+  expect(JSON.parse(stdout).displayName).toBe(displayName);
+  for (const character of ['\u009b', '\u202e', '\u2028', '\u007f']) {
+    expect(stdout).not.toContain(character);
+    expect(stdout).toContain('\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+  }
+});
 it.each(
   ['http://127.0.0.1:8787', 'http://192.168.1.10:8787'].flatMap((relayUrl) =>
     (['positional', 'paste', 'stdin'] as const).map((source) => ({ relayUrl, source })),
