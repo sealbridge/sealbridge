@@ -115,7 +115,9 @@ it.each([
           readPaste: async () => link,
         },
       );
-      const result = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      const raw = String(log.mock.calls.at(-1)![0]);
+      expect(raw).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+      const result = JSON.parse(raw);
       await acceptCommand('invites', ['list'], identityOptions);
       const saved = JSON.parse(String(log.mock.calls.at(-1)![0])).invites[0];
       expect(result.nextSteps.notice.en).toContain('Suggestions only');
