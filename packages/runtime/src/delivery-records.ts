@@ -87,7 +87,6 @@ export interface OutboxBatchV1 {
   envelopeIds: string[];
   createdAt: number;
   committed: true;
-  senderPid?: number;
 }
 export interface InboundReceiptV1 {
   version: 1;
@@ -306,7 +305,7 @@ export function validateDeliveryRecord<K extends keyof DeliveryRecords>(
       ],
       ['lease', 'admittedAt', 'lastError', 'relayDid'],
     ],
-    batches: [['batchId', 'messageId', 'envelopeIds', 'createdAt', 'committed'], ['senderPid']],
+    batches: [['batchId', 'messageId', 'envelopeIds', 'createdAt', 'committed'], []],
     receipts: [
       ['envelopeId', 'senderDid', 'taskId', 'envelopeDigest', 'receivedAt', 'retainUntil', 'state'],
       ['outcomeCode'],
@@ -448,10 +447,6 @@ export function validateDeliveryRecord<K extends keyof DeliveryRecords>(
       requireDelivery(uuid(r.lease.holderId) && integer(r.lease.until));
     }
   } else if (kind === 'batches') {
-    if ('senderPid' in r)
-      requireDelivery(
-        integer(r.senderPid) && Number(r.senderPid) > 0 && Number(r.senderPid) <= 0x7fff_ffff,
-      );
     requireDelivery(
       r.committed === true &&
         Array.isArray(r.envelopeIds) &&

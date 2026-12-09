@@ -547,18 +547,17 @@ export class SessionWire {
       );
       const batchId = service.store.read('outbox', first.payload.envelopeId)!.batchId;
       this.hasCommittedSend = true;
-      try {
-        for (const envelope of envelopes) {
+      for (const envelope of envelopes) {
+        try {
           await service.sendPrepared(envelope.payload.envelopeId, signal);
-          const pin = service.store.read('outbox', envelope.payload.envelopeId)?.relayDid;
-          if (pin) this.relay.restoreDeliveryStatusPin?.(envelope.payload.envelopeId, pin);
-          if (this.relay.deliveryStatus) void this.watchDelivery(envelope);
+        } catch (error) {
+          if (error instanceof Error && error.message === 'OUTBOX_DEADLINE_EXPIRED')
+            throw new Error('TASK_TIMEOUT');
+          throw error;
         }
-      } catch (error) {
-        await service.releasePreparedBatch(batchId);
-        if (error instanceof Error && error.message === 'OUTBOX_DEADLINE_EXPIRED')
-          throw new Error('TASK_TIMEOUT');
-        throw error;
+        const pin = service.store.read('outbox', envelope.payload.envelopeId)?.relayDid;
+        if (pin) this.relay.restoreDeliveryStatusPin?.(envelope.payload.envelopeId, pin);
+        if (this.relay.deliveryStatus) void this.watchDelivery(envelope);
       }
       // All members' admission results and identity pins have been consumed by this wire.
       // Remove the completed batch now so subsequent frames do not scan its ciphertext.
