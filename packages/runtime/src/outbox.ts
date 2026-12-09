@@ -570,7 +570,7 @@ class GatewayDeliveryServiceImplementation {
         if (this.blockers(r).length) return;
         const next = {
           ...r,
-          lease: reserved ? r.lease! : { holderId: randomUUID(), until: now + leaseMs },
+          lease: { holderId: reserved ? r.lease!.holderId : randomUUID(), until: now + leaseMs },
           attemptCount: r.attemptCount + 1,
         };
         // A lost lease or attempt counter only repeats the same immutable envelope.
@@ -584,7 +584,11 @@ class GatewayDeliveryServiceImplementation {
     if (!claimed) return;
     const { record, quickRetry } = claimed;
     const { holderId, until } = record.lease;
-    const remaining = () => Math.min(until, record.deliveryDeadline) - this.store.now();
+    const remaining = () => {
+      const now = this.store.now();
+      if (now >= record.deliveryDeadline) throw deliveryError('OUTBOX_DEADLINE_EXPIRED');
+      return Math.min(until, record.deliveryDeadline) - now;
+    };
     const holdsLease = () => {
       const current = this.store.read('outbox', id);
       return (
@@ -654,13 +658,8 @@ class GatewayDeliveryServiceImplementation {
     await this.retryBusy(signal, () =>
       this.store.transaction(() => {
         const r = this.store.read('outbox', id);
-        if (
-          !r ||
-          r.state !== 'pending' ||
-          r.lease?.holderId !== holderId ||
-          r.lease.until <= this.store.now()
-        )
-          return;
+        // Lease expiry permits another claim. Until it happens, publish this attempt's outcome.
+        if (!r || r.state !== 'pending' || r.lease?.holderId !== holderId) return;
         delete r.lease;
         const now = this.store.now();
         if (admitted) {

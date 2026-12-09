@@ -152,6 +152,86 @@ it('retries a live send quickly before starting the persistent backoff', async (
   expect(firstAttemptLeases).toEqual(Array(4).fill(reservation));
 });
 
+it.each(['admission', 'terminal rejection'] as const)(
+  'commits %s when the lease expires after relay send',
+  async (outcome) => {
+    const f = fixture(),
+      p = f.prepare(),
+      rejected = new Error('RELAY_REJECTED: 400');
+    let sends = 0;
+    const service = f.restart(f.owner, {
+      resolveTransport: () => ({
+        ...f.relay,
+        send(envelope) {
+          if (++sends === 1)
+            f.setNow(service.store.read('outbox', envelope.payload.envelopeId)!.lease!.until);
+          if (outcome === 'terminal rejection') throw rejected;
+          return f.relay.send(envelope);
+        },
+        getDeliveryStatusPin: () => (sends === 1 ? f.peer.did : undefined),
+      }),
+    });
+    const [id] = await service.enqueuePrepared(p.frames, p.context, undefined, { live: true });
+    if (outcome === 'admission') {
+      await service.sendPrepared(id);
+      expect(service.store.read('outbox', id)).toMatchObject({
+        state: 'admitted',
+        relayDid: f.peer.did,
+      });
+      expect(f.posted).toEqual(p.frames);
+    } else {
+      await expect(service.sendPrepared(id)).rejects.toBe(rejected);
+      expect(service.store.read('outbox', id)?.state).toBe('closed');
+    }
+    expect(sends).toBe(1);
+  },
+);
+
+it('renews the second reserved frame lease when its send starts', async () => {
+  const f = fixture(),
+    p = f.prepare(true);
+  const service = f.restart(f.owner, {
+    resolveTransport: () => ({
+      ...f.relay,
+      send(envelope) {
+        if (envelope.payload.seq === 0) f.setNow(f.epoch + 59_950);
+        else {
+          const lease = service.store.read('outbox', envelope.payload.envelopeId)!.lease!;
+          expect(lease.holderId).toBe(reservation.holderId);
+          expect(lease.until - f.now()).toBe(60_000);
+        }
+        return f.relay.send(envelope);
+      },
+    }),
+  });
+  const [first, second] = await service.enqueuePrepared(p.frames, p.context, undefined, {
+    live: true,
+  });
+  const reservation = service.store.read('outbox', second)!.lease!;
+  await service.sendPrepared(first);
+  await service.sendPrepared(second);
+  expect(f.posted).toEqual(p.frames);
+  expect(f.sleeps).toEqual([]);
+});
+
+it('closes a due frame when transport resolution reaches its delivery deadline', async () => {
+  const f = fixture(),
+    p = f.prepare();
+  const service = f.restart(f.owner, {
+    resolveTransport: () => {
+      f.setNow(p.context.deliveryDeadline);
+      return f.relay;
+    },
+  });
+  const [id] = service.enqueue(p.frames, p.context);
+  await service.drainDue();
+  expect(f.posted).toEqual([]);
+  expect(service.store.read('outbox', id)).toMatchObject({
+    state: 'closed',
+    lastError: 'OUTBOX_DEADLINE_EXPIRED',
+  });
+});
+
 it('keeps the existing signed batch and lease fields and recovers an unleased batch', async () => {
   const f = fixture(),
     live = f.prepare(),
