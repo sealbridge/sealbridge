@@ -543,6 +543,7 @@ export class SessionWire {
         envelopes,
         { ...context, ...(first.payload.eventType !== 'PROPOSE' ? { message: undefined } : {}) },
         signal,
+        { live: true },
       );
       const batchId = service.store.read('outbox', first.payload.envelopeId)!.batchId;
       this.hasCommittedSend = true;

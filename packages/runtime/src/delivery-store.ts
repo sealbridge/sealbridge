@@ -102,7 +102,15 @@ function statusMessage(r: MessageRecordV1): StatusMessage {
 }
 type OutboxSummary = Pick<
   OutboxRecordV1,
-  'envelopeId' | 'messageId' | 'batchId' | 'state' | 'kind' | 'ordinal' | 'nextAttemptAt' | 'lease'
+  | 'envelopeId'
+  | 'messageId'
+  | 'batchId'
+  | 'state'
+  | 'kind'
+  | 'ordinal'
+  | 'nextAttemptAt'
+  | 'attemptCount'
+  | 'lease'
 > & { bytes: number };
 function summarize(r: OutboxRecordV1): OutboxSummary {
   return {
@@ -113,6 +121,7 @@ function summarize(r: OutboxRecordV1): OutboxSummary {
     state: r.state,
     ordinal: r.ordinal,
     nextAttemptAt: r.nextAttemptAt,
+    attemptCount: r.attemptCount,
     lease: r.lease ? { ...r.lease } : undefined,
     bytes: Buffer.byteLength(JSON.stringify(r.envelope)),
   };
