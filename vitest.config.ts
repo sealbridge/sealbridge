@@ -34,6 +34,7 @@ export default defineConfig({
     include: ['conformance/**/*.test.ts'],
     setupFiles: ['conformance/application-test-env.ts'],
     testTimeout: 20000,
+    // Keep controlling-terminal installer tests isolated from other test files.
     fileParallelism: false,
   },
 });

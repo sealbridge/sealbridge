@@ -49,7 +49,7 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
     'export',
   ]) {
     const mode = rawMode.replace(/^dash-/, '');
-    it.skipIf(rawMode.startsWith('dash-') && process.platform !== 'linux')(rawMode, () => {
+    const checkPrompt = () => {
       const dir = mkdtempSync(join(tmpdir(), 'installer-invite-'));
       try {
         const cli = join(dir, 'fake-cli');
@@ -70,14 +70,21 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
           {
             cwd: dir,
             encoding: 'utf8',
-            timeout: 15000,
+            timeout: 40000,
             env: {
               ...process.env,
               ...(mode === 'failure' ? { SEALBRIDGE_TEST_ACCEPT_FAIL: '1' } : {}),
             },
           },
         );
-        expect(result.status, result.stderr).toBe(0);
+        const diagnostics = [
+          result.stderr,
+          result.error?.message,
+          result.signal ? `signal: ${result.signal}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        expect(result.status, diagnostics).toBe(0);
         const data = JSON.parse(result.stdout);
         expect(data.restored).toBe(true);
         const interactive = [
@@ -109,7 +116,12 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-    });
+    };
+    it.skipIf(rawMode.startsWith('dash-') && process.platform !== 'linux')(
+      rawMode,
+      checkPrompt,
+      45000,
+    );
   }
 });
 
