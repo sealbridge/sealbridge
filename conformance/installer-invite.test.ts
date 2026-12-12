@@ -77,7 +77,14 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
             },
           },
         );
-        expect(result.status, result.stderr || result.error?.message).toBe(0);
+        const diagnostics = [
+          result.stderr,
+          result.error?.message,
+          result.signal ? `signal: ${result.signal}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        expect(result.status, diagnostics).toBe(0);
         const data = JSON.parse(result.stdout);
         expect(data.restored).toBe(true);
         const interactive = [
