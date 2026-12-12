@@ -23,9 +23,9 @@ if sys.argv[1] == '--session':
     os.read(release_fd, 1)
     sys.exit(0)
 
-script, mode = sys.argv[1:]
-shell = '/bin/dash' if mode.startswith('dash-') else '/bin/sh'
-mode = mode.removeprefix('dash-')
+script, raw_mode = sys.argv[1:]
+shell = '/bin/dash' if raw_mode.startswith('dash-') else '/bin/sh'
+mode = raw_mode.removeprefix('dash-')
 master, slave = pty.openpty()
 before = termios.tcgetattr(slave)
 status_read, status_write = os.pipe()
@@ -87,7 +87,10 @@ try:
             assert not termios.tcgetattr(slave)[3] & termios.ECHO
             answer = {'decline': b'n\n', 'default': b'\n', 'confirm-eof': b'\x04', 'confirm-interrupt': b'\x03', 'other': b'yes\n'}.get(mode, b'y\n')
             os.write(master, answer)
-            stage = 'waiting for shell exit after answering the confirmation prompt'
+            stage = {
+                'confirm-interrupt': 'waiting for shell exit after Ctrl-C at the confirmation prompt',
+                'confirm-eof': 'waiting for shell exit after EOF at the confirmation prompt',
+            }.get(mode, 'waiting for shell exit after answering the confirmation prompt')
         if select.select([status_read], [], [], 0)[0]:
             status = int(os.read(status_read, 32))
             while select.select([master], [], [], 0)[0]:
@@ -105,7 +108,7 @@ try:
             break
     else:
         redacted = output.replace(invitation, b'[redacted]').replace(invite_payload, b'[redacted]')
-        raise RuntimeError(f'prompt hung in {mode} mode ({stage}); terminal tail: {redacted[-512:]!r}')
+        raise RuntimeError(f'prompt hung in {raw_mode} mode ({stage}); terminal tail: {redacted[-512:]!r}')
     restored = termios.tcgetattr(slave) == before
     assert invite_payload not in output, 'invitation leaked'
     print(json.dumps(dict(status=status, prompted=sent, restored=restored, output=output.decode(errors='replace'))))
