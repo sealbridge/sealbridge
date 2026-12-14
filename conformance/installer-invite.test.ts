@@ -62,7 +62,7 @@ describe.skipIf(windows)('Unix optional invitation with a real controlling termi
         const script = join(dir, 'prompt.sh');
         writeFileSync(
           script,
-          `#!/bin/sh\nset -eu\nCLI=${quote(cli)}\nNO_ACCEPT=${mode === 'skip'}\n${sh.slice(sh.indexOf('accept_invite() ('))}\n`,
+          `#!/bin/sh\nset -eu\nCLI=${quote(cli)}\nNODE_EXECUTABLE=${quote(process.execPath)}\nNO_ACCEPT=${mode === 'skip'}\n${sh.slice(sh.indexOf('accept_invite() ('))}\n`,
         );
         const result = spawnSync(
           'python3',

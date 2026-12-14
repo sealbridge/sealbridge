@@ -150,17 +150,36 @@ accept_invite() (
   [ -n "$invite" ] || exit 0
   # One conservative gate for every input form, including unknown strings:
   # normalization or a future CLI recognition change cannot bypass consent.
-  printf 'A normal invitation token imports only and creates no connection.\nA short link contacts the relay, consumes the link, connects immediately\nto the inviter and sends a connection request. It signs connection consent;\nit does not approve work. Continue? Type y to accept [y/N]: ' >&3
-  unset answer
-  answer=
-  if ! IFS= read -r answer <&3; then
+  # Bash can defer a trapped SIGINT during read setup until more input arrives.
+  # The confirmation reader handles signals before it displays the question.
+  if ! "$NODE_EXECUTABLE" -e '
+    const { stdin, stdout } = process;
+    const cancel = () => process.exit(1);
+    process.once("SIGINT", cancel);
+    process.once("SIGHUP", cancel);
+    process.once("SIGTERM", cancel);
+    stdin.once("end", cancel);
+    stdin.once("error", cancel);
+    stdin.setEncoding("utf8");
+    let answer = "";
+    stdin.on("data", (chunk) => {
+      const newline = chunk.indexOf("\n");
+      answer += newline < 0 ? chunk : chunk.slice(0, newline);
+      if (newline >= 0) process.exit(answer === "y" ? 0 : 1);
+      if (answer.length > 1) cancel();
+    });
+    stdout.write(
+      "A normal invitation token imports only and creates no connection.\n" +
+      "A short link contacts the relay, consumes the link, connects immediately\n" +
+      "to the inviter and sends a connection request. It signs connection consent;\n" +
+      "it does not approve work. Continue? Type y to accept [y/N]: "
+    );
+  ' <&3 >&3 3<&-; then
     printf '\n' >&3
     exit 0
   fi
   restore_tty
   printf '\n' >&3
-  [ "$answer" = y ] || exit 0
-  unset answer
   # printf is a shell builtin (checked above); the secret never enters argv.
   # Discard CLI output, including peer-controlled metadata and failure text.
   if printf '%s\n' "$invite" | "$CLI" accept --stdin 3<&- >/dev/null 2>&1; then
