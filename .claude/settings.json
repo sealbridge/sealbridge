@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "open-pstack": {
+      "source": {
+        "source": "github",
+        "repo": "ericlitman/open-pstack"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pstack@open-pstack": true
+  }
+}
