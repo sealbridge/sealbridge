@@ -1,13 +1,13 @@
 {
   "extraKnownMarketplaces": {
-    "cursor-plugins": {
+    "open-pstack": {
       "source": {
         "source": "github",
-        "repo": "cursor/plugins"
+        "repo": "ericlitman/open-pstack"
       }
     }
   },
   "enabledPlugins": {
-    "pstack@cursor-plugins": true
+    "pstack@open-pstack": true
   }
 }
