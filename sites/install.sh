@@ -136,50 +136,51 @@ accept_invite() (
   restore_tty() { stty "$tty_state" <&3 2>/dev/null || :; }
   trap 'restore_tty' 0
   trap 'exit 0' 1 2 15
-  printf '\nOptional invitation import.\n' >&3
   stty -echo <&3 2>/dev/null || exit 0
-  printf 'Paste an invitation (hidden), or press Enter to skip: ' >&3
   unset invite
-  invite=
-  if ! IFS= read -r invite <&3; then
-    restore_tty
-    printf '\nTo import later, run: %s accept --paste\n' "$CLI" >&3
-    exit 0
-  fi
-  printf '\n' >&3
-  [ -n "$invite" ] || exit 0
-  # One conservative gate for every input form, including unknown strings:
-  # normalization or a future CLI recognition change cannot bypass consent.
   # Bash can defer a trapped SIGINT during read setup until more input arrives.
-  # The confirmation reader handles signals before it displays the question.
-  if ! "$NODE_EXECUTABLE" -e '
-    const { stdin, stdout } = process;
+  invite=$("$NODE_EXECUTABLE" -e '
+    const { writeFileSync, writeSync } = require("node:fs");
+    const { stdin } = process;
+    const prompt = (text) => writeSync(3, text);
     const cancel = () => process.exit(1);
     process.once("SIGINT", cancel);
     process.once("SIGHUP", cancel);
     process.once("SIGTERM", cancel);
-    stdin.once("end", cancel);
+    let invitation;
+    stdin.once("end", () => {
+      prompt(invitation === undefined ?
+        "\nTo import later, run: " + process.argv[1] + " accept --paste\n" : "\n");
+      cancel();
+    });
     stdin.once("error", cancel);
     stdin.setEncoding("utf8");
-    let answer = "";
+    let pending = "";
     stdin.on("data", (chunk) => {
-      const newline = chunk.indexOf("\n");
-      answer += newline < 0 ? chunk : chunk.slice(0, newline);
-      if (newline >= 0) process.exit(answer === "y" ? 0 : 1);
-      if (answer.length > 1) cancel();
+      pending += chunk;
+      let newline;
+      while ((newline = pending.indexOf("\n")) >= 0) {
+        const line = pending.slice(0, newline);
+        pending = pending.slice(newline + 1);
+        prompt("\n");
+        if (invitation !== undefined) {
+          if (line !== "y") cancel();
+          writeFileSync(1, invitation);
+          process.exit(0);
+        }
+        if (line === "") cancel();
+        invitation = line;
+        prompt(
+          "A normal invitation token imports only and creates no connection.\n" +
+          "A short link contacts the relay, consumes the link, connects immediately\n" +
+          "to the inviter and sends a connection request. It signs connection consent;\n" +
+          "it does not approve work. Continue? Type y to accept [y/N]: "
+        );
+      }
     });
-    stdout.write(
-      "A normal invitation token imports only and creates no connection.\n" +
-      "A short link contacts the relay, consumes the link, connects immediately\n" +
-      "to the inviter and sends a connection request. It signs connection consent;\n" +
-      "it does not approve work. Continue? Type y to accept [y/N]: "
-    );
-  ' <&3 >&3 3<&-; then
-    printf '\n' >&3
-    exit 0
-  fi
+    prompt("\nOptional invitation import.\nPaste an invitation (hidden), or press Enter to skip: ");
+  ' "$CLI" <&3) || exit 0
   restore_tty
-  printf '\n' >&3
   # printf is a shell builtin (checked above); the secret never enters argv.
   # Discard CLI output, including peer-controlled metadata and failure text.
   if printf '%s\n' "$invite" | "$CLI" accept --stdin 3<&- >/dev/null 2>&1; then
