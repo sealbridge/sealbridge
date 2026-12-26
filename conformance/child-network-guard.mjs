@@ -21,7 +21,7 @@ export function installChildNetworkGuard(preload) {
     childProcess[name] = function (file, args, options) {
       if (isNode(file)) {
         if (!Array.isArray(args)) {
-          options = args;
+          options = args ?? options;
           args = [];
         }
         const env = { ...(options?.env ?? process.env) };
@@ -103,7 +103,7 @@ if (preload) {
     dns.promises.Resolver.prototype,
   ]) {
     for (const key of Object.getOwnPropertyNames(resolver)) {
-      if (key.startsWith('resolve') || key === 'reverse')
+      if (key.startsWith('resolve') || key === 'reverse' || key === 'lookupService')
         resolver[key] = (hostname) => {
           throw blocked(hostname);
         };

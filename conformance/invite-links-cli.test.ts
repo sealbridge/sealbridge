@@ -88,6 +88,20 @@ const createArgs = (key: string) => [
   'none',
 ];
 
+it('registers a short link at the default relay when neither option is supplied', async () => {
+  const s = setup();
+  await createInviteCommand(['--key', s.key, '--qr', 'none'], s.options);
+  expect(s.sent.map(({ method, url }) => [method, url])).toEqual([
+    ['GET', 'https://relay.sealbridge.dev/v1/capabilities'],
+    ['POST', 'https://relay.sealbridge.dev/v1/invites'],
+  ]);
+  expect(await s.sent[1].json()).toMatchObject({
+    id: expect.any(String),
+    ciphertext: expect.any(String),
+  });
+  expect(s.logs[0].startsWith('https://sealbridge.app/j#')).toBe(true);
+});
+
 it('creates an offline reusable token with a persistent issuer limit', async () => {
   const s = setup();
   await createInviteCommand(['--share', 'token', '--key', s.key, '--max-uses', '3'], s.options);
