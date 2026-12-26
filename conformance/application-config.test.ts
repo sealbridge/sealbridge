@@ -5,10 +5,13 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { autoAcceptPolicy } from '../packages/core/src/auto-accept.js';
 import {
   createApplicationConfig,
   readApplicationConfig,
+  setApplicationAutoAccept,
   setApplicationKeyStore,
+  setApplicationLocalPcExecution,
   validateApplicationConfig,
 } from '../packages/runtime/src/application-config.js';
 import type { ApplicationConfigOptions } from '../packages/runtime/src/application-config.js';
@@ -431,6 +434,80 @@ describe('application config storage', () => {
       expect(fs.readdirSync(resolveDataRoot(options))).toEqual(['config.json']);
     },
   );
+  it.skipIf(process.platform !== 'win32').each([
+    [
+      'key-store',
+      (options: ApplicationConfigOptions) => setApplicationKeyStore('keychain', options),
+    ],
+    [
+      'local-pc',
+      (options: ApplicationConfigOptions) => setApplicationLocalPcExecution(true, options),
+    ],
+    [
+      'auto-accept',
+      (options: ApplicationConfigOptions) => setApplicationAutoAccept(autoAcceptPolicy(), options),
+    ],
+  ])('reports an unwritable Windows directory for %s', (_name, set) => {
+    const options = fixture();
+    const root = resolveDataRoot(options);
+    put(options, JSON.stringify(config));
+    const io = {
+      ...fs,
+      openSync: ((path, ...args) => {
+        if (path === join(root, '.config.lock') || String(path).endsWith('.tmp'))
+          throw Object.assign(new Error('write denied'), { code: 'EPERM' });
+        return fs.openSync(path, ...args);
+      }) as typeof fs.openSync,
+    };
+
+    expect(() => set({ ...options, fs: io })).toThrow(/^APP_CONFIG_UNWRITABLE$/);
+    expect(fs.readdirSync(root)).toEqual(['config.json']);
+  });
+
+  it.skipIf(process.platform !== 'win32').each(['close', 'unlink'])(
+    'retries Windows lock contention after the probe %s fails',
+    (operation) => {
+      const options = fixture();
+      const lock = join(resolveDataRoot(options), '.config.lock');
+      put(options, JSON.stringify({ ...config, keyStore: 'file' }));
+      let refused = false;
+      let probePath: string | undefined;
+      let probeFd: number | undefined;
+      const io: typeof fs = {
+        ...fs,
+        openSync: ((path, ...args) => {
+          if (path === lock && !refused) {
+            refused = true;
+            throw Object.assign(new Error('sharing refusal'), { code: 'EPERM' });
+          }
+          const fd = fs.openSync(path, ...args);
+          if (String(path).endsWith('.tmp') && probePath === undefined) {
+            probePath = String(path);
+            probeFd = fd;
+          }
+          return fd;
+        }) as typeof fs.openSync,
+        closeSync: (fd) => {
+          fs.closeSync(fd);
+          if (operation === 'close' && fd === probeFd && probeFd !== undefined) {
+            probeFd = undefined;
+            throw Object.assign(new Error('probe close refused'), { code: 'EBUSY' });
+          }
+        },
+        unlinkSync: (path) => {
+          if (operation === 'unlink' && path === probePath)
+            throw Object.assign(new Error('probe unlink refused'), { code: 'EBUSY' });
+          fs.unlinkSync(path);
+        },
+      };
+
+      expect(setApplicationKeyStore('keychain', { ...options, fs: io })).toMatchObject({
+        keyStore: 'keychain',
+      });
+      expect(readApplicationConfig(options).keyStore).toBe('keychain');
+    },
+  );
+
   it.each(['open', 'write', 'flush', 'publish'])(
     'cleans temporary files on %s failure',
     (stage) => {

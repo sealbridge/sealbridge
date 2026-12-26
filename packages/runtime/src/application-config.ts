@@ -203,9 +203,19 @@ function commitApplicationSetting(
       if (platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error;
       if (!lockPresent(io, lock)) {
         // The lock may have disappeared since open failed. Check for directory
-        // write denial with an exclusive temporary file that finally removes.
-        fd = io.openSync(temporary, exclusiveWrite, 0o600);
-        created = true;
+        // write denial with an exclusive temporary file.
+        const probeFd = io.openSync(temporary, exclusiveWrite, 0o600);
+        // Opening the probe established write access. Cleanup is best effort.
+        try {
+          io.closeSync(probeFd);
+        } catch {
+          // Attempt unlink even if closing the probe failed.
+        }
+        try {
+          io.unlinkSync(temporary);
+        } catch {
+          // A cleanup refusal does not change the lock contention result.
+        }
       }
       return 'locked';
     }
