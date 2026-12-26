@@ -1,8 +1,14 @@
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { afterAll } from 'vitest';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { installChildNetworkGuard } from './child-network-guard.mjs';
+
+const preload =
+  '--import=data:text/javascript;base64,' +
+  readFileSync(new URL('./child-network-guard.mjs', import.meta.url)).toString('base64');
+afterAll(installChildNetworkGuard(preload));
 
 // Application config reads, including subprocess reads, use a temporary root.
 const root = mkdtempSync(join(realpathSync(tmpdir()), 'sealbridge-test-data-'));

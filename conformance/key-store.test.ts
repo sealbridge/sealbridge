@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createServer } from 'node:https';
+import { fileURLToPath } from 'node:url';
 import { generateKeyPair, signApproval } from '../packages/core/src/index.js';
 import type { KeyPair } from '../packages/core/src/index.js';
 import {
@@ -37,7 +39,7 @@ import type { SetupOptions } from '../cli/src/setup.js';
 import { WorkerNode } from '../packages/runtime/src/session.js';
 import { WorkerTrustStore } from '../packages/runtime/src/worker-trust-store.js';
 import type { ApprovalRequest } from '../packages/runtime/src/approval-providers.js';
-import { InMemoryRelay } from '../packages/relay/src/index.js';
+import { createRelayFetchHandler, InMemoryRelay } from '../packages/relay/src/index.js';
 
 const roots: string[] = [];
 function fixture() {
@@ -820,15 +822,57 @@ describe('embedding and application entry points', () => {
 
   it('honors environment file selection in the built CLI', async () => {
     const { options, home } = fixture();
-    await promisify(execFile)(process.execPath, ['cli/dist/index.js', 'invite', 'create'], {
-      env: {
-        ...process.env,
-        ...options.env,
-        HOME: home,
-        USERPROFILE: home,
-        SEALBRIDGE_KEY_STORE: 'file',
+    const cert = new URL('./fixtures/loopback-relay/cert.pem', import.meta.url);
+    const handler = createRelayFetchHandler();
+    const requests: string[] = [];
+    const server = createServer(
+      {
+        cert: fs.readFileSync(cert),
+        key: fs.readFileSync(new URL('./fixtures/loopback-relay/key.pem', import.meta.url)),
       },
+      (request, response) => {
+        void (async () => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(chunk);
+          requests.push(request.socket.remoteAddress + ' ' + request.method + ' ' + request.url);
+          const result = await handler(
+            new Request(relay + request.url, {
+              method: request.method,
+              headers: request.headers as Record<string, string>,
+              ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+            }),
+          );
+          response.writeHead(result.status, Object.fromEntries(result.headers));
+          response.end(Buffer.from(await result.arrayBuffer()));
+        })().catch((error) => response.destroy(error));
+      },
+    );
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
     });
+    const relay = 'https://127.0.0.1:' + (server.address() as { port: number }).port;
+    try {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ['cli/dist/index.js', 'invite', 'create', '--relay', relay, '--allow-private-relay'],
+        {
+          env: {
+            ...process.env,
+            ...options.env,
+            HOME: home,
+            USERPROFILE: home,
+            NODE_EXTRA_CA_CERTS: fileURLToPath(cert),
+            SEALBRIDGE_KEY_STORE: 'file',
+          },
+        },
+      );
+      expect(stdout.trim().startsWith('https://sealbridge.app/j#')).toBe(true);
+      expect(requests).toEqual(['127.0.0.1 GET /v1/capabilities', '127.0.0.1 POST /v1/invites']);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
     expect(inspectLocalIdentity('worker', options).key?.did).toMatch(/^did:key:/);
     expect(inspectLocalIdentity('requester', options).key).toBeUndefined();
   });
