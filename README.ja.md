@@ -22,7 +22,7 @@ Muse や Grok Bot からも使えます。
 
 ## Muse に入れる
 
-`https://github.com/sealbridge/sealbridge` を Muse に貼って **「これ入れて」** と伝えてください。Muse が Node.js などを用意し、ソースからインストールします。0.10.4 は npm で公開済みです。Node.js 22 以上があれば `npm i -g sealbridge@0.10.4` または `npx sealbridge@0.10.4` を使えます。公開インストーラーは[後述](#自分の-pc-へ入れる)します。
+`https://github.com/sealbridge/sealbridge` を Muse に貼って **「これ入れて」** と伝えてください。Muse が Node.js などを用意し、ソースからインストールします。npm 版は、Node.js 22 以上で `npm i -g sealbridge@0.10.5` または `npx sealbridge@0.10.5` を使います。公開インストーラーは[後述](#自分の-pc-へ入れる)します。
 
 ### 招待を作る側（例: Muse）
 
@@ -143,7 +143,7 @@ Muse のプロキシ設定は自動で利用します。公開中継器 `https:/
 
 ## プライバシー
 
-既知の制限：0.10.3 の受け取り保存（intake）の読み取り修正後も、他の保存には制限が残ります。鍵・共通ファイルの読み取り、requester の pending 状態、設定ストアでは、並行更新中にまれに invalid/unwritable エラーが出る場合があります。特に Windows の設定書き込みでも発生することがあります。エラーだけでデータ破損を意味するものではありません。対応は 0.10.3 後を予定しています。[#357](https://github.com/sealbridge/sealbridge/issues/357) を参照してください。
+既知の制限：0.10.5 から、識別鍵・アプリケーション設定と、招待・プロトコル相手・保留依頼・配送・パスキー・接続名の各保存の読み取りは、読み取り中に別のプロセスがファイルを置き換えた場合に回数を限って再試行します。Windows のアプリケーション設定の書き込みは、共有違反の場合に再試行します。それ以外は対象外です。requester の pending 状態、保存した招待の明示別名の記録、他の保存の書き込みでは、並行更新中に invalid/unwritable エラーが出る場合があります。エラーだけでデータ破損を意味するものではありません。[#357](https://github.com/sealbridge/sealbridge/issues/357) を参照してください。
 
 rootless Podman の制限は 0.10.2 以前から続いています。分離された HOME・設定領域を含むホスト CLI の環境によってイメージ置き場が見えず、コンテナーを起動できない場合があります。`--userns=keep-id` がない場合は `/work` に書き込めないことがあるため、起動元の環境でイメージの参照可否と UID 対応を確認してください。
 
@@ -175,7 +175,7 @@ Windows PowerShell:
 irm https://sealbridge.dev/install.ps1 | iex
 ```
 
-このソース内のインストーラーは 0.10.4 を固定します。公開サイトのインストーラーへの反映は別途デプロイ後です。0.10.4 は npm で公開済みです。Node 22 以上があれば `npm i -g sealbridge@0.10.4` や `npx sealbridge@0.10.4` も使えます。入れたあとは `sealbridge doctor`、任意で `sealbridge demo` を実行できます。PATH の案内はインストーラーに表示されます。削除はソースのチェックアウトから `sh sites/install.sh --uninstall` または `./sites/install.ps1 -Uninstall`、npm グローバルインストールなら `npm uninstall -g sealbridge` を実行します。
+このソース内のインストーラーは 0.10.5 を固定します。公開サイトのインストーラーへの反映は別途デプロイ後です。npm 版は、Node 22 以上で `npm i -g sealbridge@0.10.5` や `npx sealbridge@0.10.5` も使えます。入れたあとは `sealbridge doctor`、任意で `sealbridge demo` を実行できます。PATH の案内はインストーラーに表示されます。削除はソースのチェックアウトから `sh sites/install.sh --uninstall` または `./sites/install.ps1 -Uninstall`、npm グローバルインストールなら `npm uninstall -g sealbridge` を実行します。
 
 保存したインストーラーを端末で実行したときの任意の案内は、[インストール後の招待取り込み](docs/installer-invites.ja.md)を参照してください。入力の制限と確認時の動作も説明しています。
 
