@@ -38,6 +38,12 @@ test('join actions leave the fragment opaque and run only after a click', async 
       },
     },
     location,
+    window: {
+      addEventListener: (event, callback) => {
+        assert.equal(event, 'hashchange');
+        listeners.set(event, callback);
+      },
+    },
     setTimeout,
     navigator: {
       language: 'ja-JP',
