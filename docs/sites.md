@@ -104,6 +104,15 @@ network/console/storage privacy, copy behavior and deployment headers.
 
 ## Deployment handoff (requires separate authorization)
 
+For every release, compare the files built from the current source with the files
+served in production for both sealbridge.dev and sealbridge.app. Compare file
+paths and contents for each site, including files present on only one side.
+If there are differences, list the affected files by site and ask the owner
+whether to deploy each site's changes now or defer them. Deploy changes only
+after the owner approves them. If any required files cannot be retrieved or
+compared, stop and ask the owner how to proceed. Treat the comparison as
+incomplete until it can be verified.
+
 After review, an authorized operator can use Cloudflare Wrangler to upload the
 official site's Worker and assets, or the invitation receiver's static assets, with the respective
 `--config sites/wrangler.site.jsonc` or `--config sites/wrangler.invite.jsonc`.
