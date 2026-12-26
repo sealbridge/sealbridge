@@ -7,6 +7,19 @@ import { generateKeyPair } from '../../packages/core/dist/index.js';
 import { createRelayFetchHandler } from '../../packages/relay/dist/index.js';
 import { PasskeyApprovalBroker } from '../../packages/runtime/dist/passkey-approval.js';
 
+async function failNextCredential(page, method, name) {
+  await page.evaluate(
+    ({ method, name }) => {
+      const original = navigator.credentials[method];
+      navigator.credentials[method] = async () => {
+        navigator.credentials[method] = original;
+        throw new DOMException('Authenticator operation failed.', name);
+      };
+    },
+    { method, name },
+  );
+}
+
 test('private browser approval registers and authenticates a passkey without any account login', async ({
   page,
   context,
@@ -17,17 +30,26 @@ test('private browser approval registers and authenticates a passkey without any
   const broker = new PasskeyApprovalBroker(generateKeyPair(), {
     env: { SEALBRIDGE_DATA_DIR: directory },
     relay: 'https://relay.example',
+    site: 'https://localhost',
     fetch: fetcher,
   });
   const rules = headerRules(await readFile(new URL('../_headers', import.meta.url), 'utf8'));
   broker.startWorkerEnrollment();
   const unexpected = [],
     requests = [];
+  let refuseResult = false;
   await context.route('**/*', async (route) => {
     const request = route.request(),
       url = new URL(request.url());
     requests.push(request.url());
     if (url.origin === 'https://relay.example') {
+      if (refuseResult && url.pathname.endsWith('/results') && request.method() === 'POST') {
+        await route.fulfill({
+          status: 403,
+          headers: { 'access-control-allow-origin': 'https://localhost' },
+        });
+        return;
+      }
       const response = await handler(
         new Request(request.url(), {
           method: request.method(),
@@ -37,11 +59,14 @@ test('private browser approval registers and authenticates a passkey without any
       );
       await route.fulfill({
         status: response.status,
-        headers: Object.fromEntries(response.headers),
+        headers: {
+          ...Object.fromEntries(response.headers),
+          'access-control-allow-origin': 'https://localhost',
+        },
         body: await response.text(),
       });
     } else if (
-      url.origin === 'https://sealbridge.app' &&
+      url.origin === 'https://localhost' &&
       ['/approve', '/approve.js', '/style.css'].includes(url.pathname)
     ) {
       const file = url.pathname === '/approve' ? 'approve/index.html' : url.pathname.slice(1);
@@ -79,7 +104,18 @@ test('private browser approval registers and authenticates a passkey without any
     await page.getByRole('button', { name: 'Open private request' }).click();
     await expect(page.locator('#enrollment')).toContainText('No passkey is registered yet');
     await expect(page.locator('#reason')).toContainText('register first');
-    await page.getByRole('button', { name: 'Register passkey', exact: true }).click();
+    const register = page.getByRole('button', { name: 'Register passkey', exact: true });
+    const status = page.locator('#status');
+    await failNextCredential(page, 'create', 'InvalidStateError');
+    await register.click();
+    await expect(status).toHaveText('No approval sent: Authenticator operation failed.');
+    await failNextCredential(page, 'create', 'NotAllowedError');
+    await register.click();
+    await expect(status).toContainText('Press the same button to try again.');
+    await expect(status).toContainText('offer to save passkeys under Autofill & save');
+    await expect(status).toContainText('If the link expires, ask for a new one.');
+    await expect(status).not.toContainText('key icon');
+    await register.click();
     await expect(page.locator('#status')).toContainText('Decision sent encrypted');
     const saved = JSON.parse(
       await readFile(join(broker.directory, registration.id + '.json'), 'utf8'),
@@ -109,7 +145,20 @@ test('private browser approval registers and authenticates a passkey without any
     await expect(page.locator('#peer')).toContainText('peer-owner');
     await expect(page.locator('#content')).toContainText('reviewed.txt');
     expect(await broker.poll(approval.id)).toBeUndefined();
-    await page.getByRole('button', { name: 'Approve with passkey' }).click();
+    const approve = page.getByRole('button', { name: 'Approve with passkey' });
+    refuseResult = true;
+    await approve.click();
+    await expect(status).toHaveText(
+      'No approval sent: The encrypted request is unavailable or expired.',
+    );
+    refuseResult = false;
+    await failNextCredential(page, 'get', 'NotAllowedError');
+    await approve.click();
+    await expect(status).toContainText('Press the same button to try again.');
+    await expect(status).toContainText('use its key icon');
+    await expect(status).toContainText('offer to sign in with passkeys under Autofill & save');
+    await expect(status).toContainText('If the link expires, ask for a new one.');
+    await approve.click();
     await expect(page.locator('#status')).toContainText('Decision sent encrypted');
     expect(await broker.poll(approval.id)).toBe('approved');
     expect(unexpected).toEqual([]);
