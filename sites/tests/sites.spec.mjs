@@ -118,6 +118,55 @@ test('valid invitation shows verified identity, local QR and supported CLI comma
   await expect(page.locator('#command')).toHaveText(command);
 });
 
+test('long invite handoff is near the heading only on phones with verified invitations', async ({
+  page,
+  context,
+}) => {
+  const origin = new URL(receiver).origin;
+  const { token } = fixture();
+  await context.route('**/*', (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'share', { value: undefined }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const share = page.locator('#phone-share');
+  const notice = page.locator('[data-text=phoneNotice]');
+  for (const path of ['/i', '/']) {
+    await page.goto(`${origin}${path}#${token}`);
+    for (const [guidance, label] of [
+      ['Open it on your PC.', 'Send this link to my PC'],
+      ['PC で開いてください。', 'このリンクを自分の PC に送る'],
+    ]) {
+      await expect(notice).toContainText(guidance);
+      await expect(share).toHaveAccessibleName(label);
+      await expect(share).toBeInViewport({ ratio: 1 });
+      const heading = await page.locator('h1').boundingBox();
+      expect((await notice.boundingBox()).y - heading.y - heading.height).toBeLessThan(40);
+      await share.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        'https://sealbridge.app/i#' + token,
+      );
+      await page.locator('#language').click();
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(notice).toBeHidden();
+  await expect(share).toBeHidden();
+  await expect(page.locator('#copy-link')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(Date.now() + 7200000);
+  for (const [fragment, message] of [
+    [token, 'has expired'],
+    ['malformed', 'could not be verified'],
+    ['', 'No invitation found'],
+  ]) {
+    await page.goto(receiver + '#' + fragment);
+    await expect(page.locator('#status')).toContainText(message);
+    await expect(share).toBeHidden();
+  }
+});
+
 test('browser verifies separate owner and agent with existing delegation', async ({ page }) => {
   const { token, owner, agent } = fixture({ delegated: true });
   expect(parseAndVerifyInviteToken(token).agentDid).toBe(agent.did);
