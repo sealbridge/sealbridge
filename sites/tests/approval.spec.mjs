@@ -30,7 +30,6 @@ test('private browser approval registers and authenticates a passkey without any
   const broker = new PasskeyApprovalBroker(generateKeyPair(), {
     env: { SEALBRIDGE_DATA_DIR: directory },
     relay: 'https://relay.example',
-    site: 'https://localhost',
     fetch: fetcher,
   });
   const rules = headerRules(await readFile(new URL('../_headers', import.meta.url), 'utf8'));
@@ -46,7 +45,7 @@ test('private browser approval registers and authenticates a passkey without any
       if (refuseResult && url.pathname.endsWith('/results') && request.method() === 'POST') {
         await route.fulfill({
           status: 403,
-          headers: { 'access-control-allow-origin': 'https://localhost' },
+          headers: { 'access-control-allow-origin': 'https://sealbridge.app' },
         });
         return;
       }
@@ -59,14 +58,11 @@ test('private browser approval registers and authenticates a passkey without any
       );
       await route.fulfill({
         status: response.status,
-        headers: {
-          ...Object.fromEntries(response.headers),
-          'access-control-allow-origin': 'https://localhost',
-        },
+        headers: Object.fromEntries(response.headers),
         body: await response.text(),
       });
     } else if (
-      url.origin === 'https://localhost' &&
+      url.origin === 'https://sealbridge.app' &&
       ['/approve', '/approve.js', '/style.css'].includes(url.pathname)
     ) {
       const file = url.pathname === '/approve' ? 'approve/index.html' : url.pathname.slice(1);
@@ -112,7 +108,9 @@ test('private browser approval registers and authenticates a passkey without any
     await failNextCredential(page, 'create', 'NotAllowedError');
     await register.click();
     await expect(status).toContainText('Press the same button to try again.');
-    await expect(status).toContainText('offer to save passkeys under Autofill & save');
+    await expect(status).toContainText(
+      'offer to save passkeys in 1Password settings under Autofill & save',
+    );
     await expect(status).toContainText('If the link expires, ask for a new one.');
     await expect(status).not.toContainText('key icon');
     await register.click();
@@ -156,7 +154,9 @@ test('private browser approval registers and authenticates a passkey without any
     await approve.click();
     await expect(status).toContainText('Press the same button to try again.');
     await expect(status).toContainText('use its key icon');
-    await expect(status).toContainText('offer to sign in with passkeys under Autofill & save');
+    await expect(status).toContainText(
+      'offer to sign in with passkeys in 1Password settings under Autofill & save',
+    );
     await expect(status).toContainText('If the link expires, ask for a new one.');
     await approve.click();
     await expect(page.locator('#status')).toContainText('Decision sent encrypted');
