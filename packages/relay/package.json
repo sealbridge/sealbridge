@@ -1,6 +1,6 @@
 {
   "name": "@acp/relay",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "type": "module",
   "license": "Apache-2.0",
   "private": true,
@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@acp/core": "workspace:*",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "engines": {
     "node": ">=22"

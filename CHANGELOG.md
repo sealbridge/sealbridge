@@ -4,10 +4,25 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+## [0.10.5] - 2026-12-26
+
+### Added
+
+- When both output streams are terminals, `invite create` (except with `--share token`) and `worker start` print share messages in English and Japanese. `accept` reports the connection status and suggests next steps, including a `nextSteps` object in its JSON result. (#370)
+- When run as a saved script in an interactive terminal, the installer offers to import an invitation after a successful installation. Enter skips it, and `--no-accept` (`-NoAccept` in PowerShell) disables it. (#336, #392)
+
+### Changed
+
+- Require `ws` 8.23.4 or later.
+- Update `@simplewebauthn/server` to 14.1.0. (#363)
+- Relay invitation management now requires a well-formed owner identity. (#372)
+
 ### Fixed
 
 - Bound retries for concurrent private-file reads and Windows application-setting publication, preserving distinct busy, invalid and permission-error outcomes. (#357)
 - Check ordinary absolute workspace and held-request store paths using directory identities to catch configuration mistakes at construction. This check is not an isolation boundary.
+- Prevent gateways that share a delivery store from racing to send a newly published message, and retry transient relay failures during live sends. (#389)
+- Improve the stability of internal connection handling.
 
 ## [0.10.4] - 2026-12-07
 

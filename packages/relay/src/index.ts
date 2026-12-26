@@ -164,11 +164,15 @@ export async function startLocalRelay(
   });
   server.requestTimeout = 10000;
   const wsServer = new WebSocketServer({ server, path: '/ws', maxPayload: 1048576 });
+  // ws re-emits HTTP server errors here. Startup errors reach the listen promise below.
+  wsServer.on('error', () => {});
   const wsAuth = (): RelayAuthContext => ({
     expectedOrigin: boundOrigin,
     requireOrigin: options.allowUnboundRelayAuth !== true,
   });
   wsServer.on('connection', (socket) => {
+    // ws closes a socket that breaks the protocol; without a listener the process exits.
+    socket.on('error', () => {});
     let subscription: {
       disposed: boolean;
       timer?: ReturnType<typeof setTimeout>;
@@ -1080,6 +1084,8 @@ export class WebSocketRelayClient extends RelayCredentials {
     };
     const socket = new WebSocket(this.url, wsOptions);
     this.socket = socket;
+    // Stays for the life of the socket; per-operation listeners below come and go.
+    socket.on('error', () => {});
     if (this.stopped) {
       socket.close();
       return;

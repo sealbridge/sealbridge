@@ -19,7 +19,7 @@ export function agentCard(name: string, url: string): AgentCard {
     supportedInterfaces: [
       { url, protocolBinding: 'JSONRPC', protocolVersion: A2A_PROTOCOL_VERSION },
     ],
-    version: '0.10.4',
+    version: '0.10.5',
     capabilities: { streaming: false },
     defaultInputModes: ['application/json'],
     defaultOutputModes: ['application/json'],

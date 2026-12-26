@@ -1,6 +1,6 @@
 {
   "name": "sealbridge",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
@@ -47,7 +47,7 @@
     "canonicalize": "^5.1.0",
     "jsonc-parser": "3.3.1",
     "qrcode": "^1.5.4",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "description": "Sealbridge: encrypted cross-owner agent collaboration",
   "keywords": [
