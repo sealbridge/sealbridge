@@ -190,18 +190,34 @@ function commitApplicationSetting(
   try {
     ensurePrivateDirectory(root, io, platform);
     checkPrivatePath(lock, io, platform);
+    const exclusiveWrite =
+      fs.constants.O_WRONLY |
+      fs.constants.O_CREAT |
+      fs.constants.O_EXCL |
+      (fs.constants.O_NOFOLLOW ?? 0);
     try {
-      lockFd = io.openSync(
-        lock,
-        fs.constants.O_WRONLY |
-          fs.constants.O_CREAT |
-          fs.constants.O_EXCL |
-          (fs.constants.O_NOFOLLOW ?? 0),
-        0o600,
-      );
+      lockFd = io.openSync(lock, exclusiveWrite, 0o600);
     } catch (error) {
-      if (errno(error) === 'EEXIST') return 'locked';
-      throw error;
+      const code = errno(error);
+      if (code === 'EEXIST') return 'locked';
+      if (platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error;
+      if (!lockPresent(io, lock)) {
+        // The lock may have disappeared since open failed. Check for directory
+        // write denial with an exclusive temporary file.
+        const probeFd = io.openSync(temporary, exclusiveWrite, 0o600);
+        // Opening the probe established write access. Cleanup is best effort.
+        try {
+          io.closeSync(probeFd);
+        } catch {
+          // Attempt unlink even if closing the probe failed.
+        }
+        try {
+          io.unlinkSync(temporary);
+        } catch {
+          // A cleanup refusal does not change the lock contention result.
+        }
+      }
+      return 'locked';
     }
     checkPrivateStat(io.fstatSync(lockFd));
     const before = readConfig(options);
