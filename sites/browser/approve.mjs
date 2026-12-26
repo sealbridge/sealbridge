@@ -74,8 +74,8 @@ async function completePasskey(operation, registration = false) {
     if (error?.name !== 'NotAllowedError') throw error;
     fresh();
     const switchProvider = registration
-      ? 'If 1Password opens first, turn off its offer to save passkeys in 1Password settings under Autofill & save.'
-      : 'If 1Password opens first, use its key icon to switch to your browser or security key, or turn off its offer to sign in with passkeys in 1Password settings under Autofill & save.';
+      ? 'If 1Password opens first, turn off its offer to save passkeys in the 1Password extension settings under Autofill & save.'
+      : 'If 1Password opens first, use its key icon to switch to your browser or security key, or turn off its offer to sign in with passkeys in the 1Password extension settings under Autofill & save.';
     throw new Error(
       'Passkey operation did not finish. Press the same button to try again. ' +
         switchProvider +

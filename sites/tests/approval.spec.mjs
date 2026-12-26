@@ -37,17 +37,21 @@ test('private browser approval registers and authenticates a passkey without any
   const unexpected = [],
     requests = [];
   let refuseResult = false;
+  let resultPosts = 0;
   await context.route('**/*', async (route) => {
     const request = route.request(),
       url = new URL(request.url());
     requests.push(request.url());
     if (url.origin === 'https://relay.example') {
-      if (refuseResult && url.pathname.endsWith('/results') && request.method() === 'POST') {
-        await route.fulfill({
-          status: 403,
-          headers: { 'access-control-allow-origin': 'https://sealbridge.app' },
-        });
-        return;
+      if (url.pathname.endsWith('/results') && request.method() === 'POST') {
+        resultPosts++;
+        if (refuseResult) {
+          await route.fulfill({
+            status: 403,
+            headers: { 'access-control-allow-origin': 'https://sealbridge.app' },
+          });
+          return;
+        }
       }
       const response = await handler(
         new Request(request.url(), {
@@ -104,12 +108,14 @@ test('private browser approval registers and authenticates a passkey without any
     const status = page.locator('#status');
     await failNextCredential(page, 'create', 'InvalidStateError');
     await register.click();
-    await expect(status).toHaveText('No approval sent: Authenticator operation failed.');
+    await expect(status).toHaveText(/Authenticator operation failed\.$/);
     await failNextCredential(page, 'create', 'NotAllowedError');
     await register.click();
+    await expect(status).toHaveText(/^No approval sent: /);
+    expect(resultPosts).toBe(0);
     await expect(status).toContainText('Press the same button to try again.');
     await expect(status).toContainText(
-      'offer to save passkeys in 1Password settings under Autofill & save',
+      'offer to save passkeys in the 1Password extension settings under Autofill & save',
     );
     await expect(status).toContainText('If the link expires, ask for a new one.');
     await expect(status).not.toContainText('key icon');
@@ -144,20 +150,47 @@ test('private browser approval registers and authenticates a passkey without any
     await expect(page.locator('#content')).toContainText('reviewed.txt');
     expect(await broker.poll(approval.id)).toBeUndefined();
     const approve = page.getByRole('button', { name: 'Approve with passkey' });
+    const postsBeforeApproval = resultPosts;
+    await failNextCredential(page, 'get', 'NotAllowedError');
+    await approve.click();
+    await expect(status).toHaveText(/^No approval sent: /);
+    expect(resultPosts).toBe(postsBeforeApproval);
+    await expect(status).toContainText('Press the same button to try again.');
+    await expect(status).toContainText('use its key icon');
+    await expect(status).toContainText(
+      'offer to sign in with passkeys in the 1Password extension settings under Autofill & save',
+    );
+    await expect(status).toContainText('If the link expires, ask for a new one.');
+
+    await page.evaluate(() => {
+      const original = navigator.credentials.get;
+      navigator.credentials.get = () =>
+        new Promise((_, reject) => {
+          navigator.credentials.get = original;
+          window.addEventListener(
+            'cancel-test-passkey',
+            () => reject(new DOMException('Authenticator operation failed.', 'NotAllowedError')),
+            { once: true },
+          );
+          document.body.dataset.passkeyPending = 'true';
+        });
+    });
+    await approve.click();
+    await expect(page.locator('body')).toHaveAttribute('data-passkey-pending', 'true');
+    await page.clock.setFixedTime(new Date(approval.expiresAt + 1));
+    await page.evaluate(() => window.dispatchEvent(new Event('cancel-test-passkey')));
+    await expect(status).toHaveText(
+      'No approval sent: This request has expired. Ask for a new request.',
+    );
+    expect(resultPosts).toBe(postsBeforeApproval);
+    await page.clock.setFixedTime(new Date());
+
     refuseResult = true;
     await approve.click();
     await expect(status).toHaveText(
       'No approval sent: The encrypted request is unavailable or expired.',
     );
     refuseResult = false;
-    await failNextCredential(page, 'get', 'NotAllowedError');
-    await approve.click();
-    await expect(status).toContainText('Press the same button to try again.');
-    await expect(status).toContainText('use its key icon');
-    await expect(status).toContainText(
-      'offer to sign in with passkeys in 1Password settings under Autofill & save',
-    );
-    await expect(status).toContainText('If the link expires, ask for a new one.');
     await approve.click();
     await expect(page.locator('#status')).toContainText('Decision sent encrypted');
     expect(await broker.poll(approval.id)).toBe('approved');
