@@ -190,26 +190,24 @@ function commitApplicationSetting(
   try {
     ensurePrivateDirectory(root, io, platform);
     checkPrivatePath(lock, io, platform);
+    const exclusiveWrite =
+      fs.constants.O_WRONLY |
+      fs.constants.O_CREAT |
+      fs.constants.O_EXCL |
+      (fs.constants.O_NOFOLLOW ?? 0);
     try {
-      lockFd = io.openSync(
-        lock,
-        fs.constants.O_WRONLY |
-          fs.constants.O_CREAT |
-          fs.constants.O_EXCL |
-          (fs.constants.O_NOFOLLOW ?? 0),
-        0o600,
-      );
+      lockFd = io.openSync(lock, exclusiveWrite, 0o600);
     } catch (error) {
       const code = errno(error);
       if (code === 'EEXIST') return 'locked';
-      // Windows can refuse exclusive open while another process removes the lock.
-      if (
-        platform === 'win32' &&
-        ['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') &&
-        lockPresent(io, lock)
-      )
-        return 'locked';
-      throw error;
+      if (platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error;
+      if (!lockPresent(io, lock)) {
+        // The lock may have disappeared since open failed. Check for directory
+        // write denial with an exclusive temporary file that finally removes.
+        fd = io.openSync(temporary, exclusiveWrite, 0o600);
+        created = true;
+      }
+      return 'locked';
     }
     checkPrivateStat(io.fstatSync(lockFd));
     const before = readConfig(options);

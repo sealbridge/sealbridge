@@ -394,9 +394,16 @@ describe('application config storage', () => {
       expect(() => readApplicationConfig({ ...options, fs: changed })).toThrow('APP_CONFIG_BUSY');
     },
   );
-  it.skipIf(process.platform !== 'win32').each(['EPERM', 'EACCES', 'EBUSY'])(
-    'retries a Windows lock open returning %s while the previous lock is being removed',
-    (code) => {
+  it.skipIf(process.platform !== 'win32').each([
+    ['EPERM', false],
+    ['EPERM', true],
+    ['EACCES', false],
+    ['EACCES', true],
+    ['EBUSY', false],
+    ['EBUSY', true],
+  ])(
+    'retries a Windows lock open returning %s (lock already removed: %s)',
+    (code, lockAlreadyRemoved) => {
       const options = fixture();
       put(options, JSON.stringify({ ...config, keyStore: 'file' }));
       const lock = join(resolveDataRoot(options), '.config.lock');
@@ -408,9 +415,10 @@ describe('application config storage', () => {
           if (path === lock) {
             if (firstOpen) {
               firstOpen = false;
+              if (lockAlreadyRemoved) fs.unlinkSync(lock);
               throw Object.assign(new Error('sharing refusal'), { code });
             }
-            fs.unlinkSync(lock);
+            if (!lockAlreadyRemoved) fs.unlinkSync(lock);
           }
           return fs.openSync(path, ...args);
         }) as typeof fs.openSync,
@@ -420,7 +428,7 @@ describe('application config storage', () => {
         keyStore: 'keychain',
       });
       expect(readApplicationConfig(options).keyStore).toBe('keychain');
-      expect(fs.existsSync(lock)).toBe(false);
+      expect(fs.readdirSync(resolveDataRoot(options))).toEqual(['config.json']);
     },
   );
   it.each(['open', 'write', 'flush', 'publish'])(
