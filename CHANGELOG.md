@@ -6,6 +6,10 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [0.10.5] - 2026-12-26
 
+### Security
+
+- Prevent an unauthenticated connection from stopping the local Node relay process. ([GHSA-2m4f-jh93-7c2h](https://github.com/sealbridge/sealbridge/security/advisories/GHSA-2m4f-jh93-7c2h))
+
 ### Added
 
 - When both output streams are terminals, `invite create` (except with `--share token`) and `worker start` print share messages in English and Japanese. `accept` reports the connection status and suggests next steps, including a `nextSteps` object in its JSON result. (#370)
@@ -22,7 +26,6 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 - Bound retries for concurrent private-file reads and Windows application-setting publication, preserving distinct busy, invalid and permission-error outcomes. (#357)
 - Check ordinary absolute workspace and held-request store paths using directory identities to catch configuration mistakes at construction. This check is not an isolation boundary.
 - Prevent gateways that share a delivery store from racing to send a newly published message, and retry transient relay failures during live sends. (#389)
-- Improve the stability of internal connection handling.
 
 ## [0.10.4] - 2026-12-07
 
