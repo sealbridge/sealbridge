@@ -104,6 +104,25 @@ network/console/storage privacy, copy behavior and deployment headers.
 
 ## Deployment handoff (requires separate authorization)
 
+For every release, check sealbridge.dev and sealbridge.app separately.
+
+1. Use `wrangler deployments status` with the site's config to read the deployed
+   commit from the deployment message, and record the full commit ID in
+   `--message` on every deploy.
+2. Build the current source and the deployed commit. Compare their file lists
+   to identify additions and files left in production. Use each build's Wrangler
+   routing config to map files to URLs, for example `ja/index.html` to `/ja/` on
+   sealbridge.dev and `i/index.html` to `/i` on sealbridge.app. For public files in
+   both builds, compare the current file with the response at its deployed URL.
+3. Compare the site's Worker code, `_headers`, and Wrangler config between the
+   deployed commit and the current source. Since `_headers` is a deployment
+   rules file, verify its rules against production response headers.
+4. If the deployed commit is unknown or a required file or response cannot be
+   obtained or compared, stop and ask the owner how to proceed. List differences
+   by site, including changes limited to deployment configuration. Ask the owner
+   whether to deploy or defer each site with differences. Deploy only the sites
+   the owner approves.
+
 After review, an authorized operator can use Cloudflare Wrangler to upload the
 official site's Worker and assets, or the invitation receiver's static assets, with the respective
 `--config sites/wrangler.site.jsonc` or `--config sites/wrangler.invite.jsonc`.
