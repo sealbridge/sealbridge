@@ -200,7 +200,15 @@ function commitApplicationSetting(
         0o600,
       );
     } catch (error) {
-      if (errno(error) === 'EEXIST') return 'locked';
+      const code = errno(error);
+      if (code === 'EEXIST') return 'locked';
+      // Windows can refuse exclusive open while another process removes the lock.
+      if (
+        platform === 'win32' &&
+        ['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') &&
+        lockPresent(io, lock)
+      )
+        return 'locked';
       throw error;
     }
     checkPrivateStat(io.fstatSync(lockFd));

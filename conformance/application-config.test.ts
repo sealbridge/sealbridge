@@ -394,6 +394,35 @@ describe('application config storage', () => {
       expect(() => readApplicationConfig({ ...options, fs: changed })).toThrow('APP_CONFIG_BUSY');
     },
   );
+  it.skipIf(process.platform !== 'win32').each(['EPERM', 'EACCES', 'EBUSY'])(
+    'retries a Windows lock open returning %s while the previous lock is being removed',
+    (code) => {
+      const options = fixture();
+      put(options, JSON.stringify({ ...config, keyStore: 'file' }));
+      const lock = join(resolveDataRoot(options), '.config.lock');
+      fs.writeFileSync(lock, '');
+      let firstOpen = true;
+      const io = {
+        ...fs,
+        openSync: ((path, ...args) => {
+          if (path === lock) {
+            if (firstOpen) {
+              firstOpen = false;
+              throw Object.assign(new Error('sharing refusal'), { code });
+            }
+            fs.unlinkSync(lock);
+          }
+          return fs.openSync(path, ...args);
+        }) as typeof fs.openSync,
+      };
+
+      expect(setApplicationKeyStore('keychain', { ...options, fs: io })).toMatchObject({
+        keyStore: 'keychain',
+      });
+      expect(readApplicationConfig(options).keyStore).toBe('keychain');
+      expect(fs.existsSync(lock)).toBe(false);
+    },
+  );
   it.each(['open', 'write', 'flush', 'publish'])(
     'cleans temporary files on %s failure',
     (stage) => {
