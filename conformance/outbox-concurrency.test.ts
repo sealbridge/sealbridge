@@ -624,15 +624,29 @@ it('aborts a busy lock wait immediately on delivery shutdown and preserves the o
     lock = join(f.service.store.root, '.lock');
   f.service.store.transaction(() => {});
   fs.writeFileSync(lock, '', { mode: 0o600 });
-  const attempt = f.service.enqueuePrepared(p.frames, p.context);
-  const rejection = expect(attempt).rejects.toThrow('OUTBOX_STOPPED');
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  const start = performance.now();
-  f.service.stop();
-  await rejection;
-  expect(performance.now() - start).toBeLessThan(100);
-  expect(fs.existsSync(lock)).toBe(true);
-  fs.unlinkSync(lock);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const result = f.service.enqueuePrepared(p.frames, p.context).catch((error: unknown) => error);
+    // The service is idle, so the timer is the retry wait for the held lock.
+    await expect
+      .poll(() => vi.getTimerCount(), { timeout: 5000, message: 'Lock retry never started' })
+      .toBe(1);
+    f.service.stop();
+    // Allow the rejection to propagate without firing the retry timer.
+    const outcome = await Promise.race([
+      result,
+      new Promise((resolve) => setImmediate(resolve, 'retry still pending after shutdown')),
+    ]);
+    expect(outcome).toMatchObject({ message: 'OUTBOX_STOPPED' });
+    expect(fs.existsSync(lock)).toBe(true);
+  } finally {
+    try {
+      f.service.stop();
+      await vi.runOnlyPendingTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
 });
 
 it('bounds a stuck lock retry and never retries stable invalid data', async () => {
@@ -680,7 +694,7 @@ it('SIGTERM stops a real worker during a busy lock wait with a clean exit', asyn
     else child.kill('SIGTERM');
     expect((await stopped)[0]).toMatchObject({ stopped: true, preservedLock: true });
     expect((await closed)[0], stderr).toBe(0);
-    // Includes OS scheduling and process teardown; in-process abort is checked at 100ms above.
+    // Includes OS scheduling and process teardown. The in-process test freezes the retry timer.
     expect(performance.now() - start).toBeLessThan(1500);
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
