@@ -108,10 +108,10 @@ test('private browser approval registers and authenticates a passkey without any
     const status = page.locator('#status');
     await failNextCredential(page, 'create', 'InvalidStateError');
     await register.click();
-    await expect(status).toHaveText(/Authenticator operation failed\.$/);
+    await expect(status).toHaveText('No approval sent: Authenticator operation failed.');
     await failNextCredential(page, 'create', 'NotAllowedError');
     await register.click();
-    await expect(status).toHaveText(/^No approval sent: /);
+    await expect(status).toHaveText(/^No approval sent: Passkey operation did not finish/);
     expect(resultPosts).toBe(0);
     await expect(status).toContainText('Press the same button to try again.');
     await expect(status).toContainText(
