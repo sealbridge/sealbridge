@@ -67,9 +67,25 @@ function serialize(credential) {
         },
   };
 }
+async function completePasskey(operation, registration = false) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error?.name !== 'NotAllowedError') throw error;
+    fresh();
+    const switchProvider = registration
+      ? 'If 1Password opens first, turn off its offer to save passkeys in the 1Password extension settings under Autofill & save.'
+      : 'If 1Password opens first, use its key icon to switch to your browser or security key, or turn off its offer to sign in with passkeys in the 1Password extension settings under Autofill & save.';
+    throw new Error(
+      'Passkey operation did not finish. Press the same button to try again. ' +
+        switchProvider +
+        ' If the link expires, ask for a new one.',
+    );
+  }
+}
 async function authenticate(decision) {
   fresh();
-  const assertion = await navigator.credentials.get({
+  const options = {
     publicKey: {
       challenge: decode(ownerApprovalChallenge(id, decision, binding)),
       rpId: request.rpID,
@@ -77,7 +93,8 @@ async function authenticate(decision) {
       userVerification: 'required',
       timeout: 60000,
     },
-  });
+  };
+  const assertion = await completePasskey(() => navigator.credentials.get(options));
   fresh();
   return serialize(assertion);
 }
@@ -167,7 +184,10 @@ async function decide(decision) {
         ...c,
         id: decode(c.id),
       }));
-      const credential = await navigator.credentials.create({ publicKey: options });
+      const credential = await completePasskey(
+        () => navigator.credentials.create({ publicKey: options }),
+        true,
+      );
       result.registration = serialize(credential);
       if (request.credentials.length)
         result.assertion = await authenticate(
