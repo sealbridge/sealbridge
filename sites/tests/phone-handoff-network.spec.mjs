@@ -77,8 +77,9 @@ for (const path of ['/', '/i', '/j']) {
         normalizeEscapes(new URLSearchParams([['', value]]).toString().slice(1)),
       ]);
 
-      const requests = [];
-      let clicked = false;
+      const beforeClick = [];
+      const afterClick = [];
+      let requests = beforeClick;
       await mockPhoneHandoff(page, origin, async (route, sameOrigin) => {
         const request = route.request();
         const url = request.url();
@@ -88,8 +89,8 @@ for (const path of ['/', '/i', '/j']) {
           headers: request.allHeaders(),
           body: request.postDataBuffer()?.toString('utf8') ?? '',
         });
-        if (url === probe && clicked) return route.fulfill({ body: 'observed' });
-        return sameOrigin && !clicked ? route.continue() : route.abort();
+        if (url === probe && requests === afterClick) return route.fulfill({ body: 'observed' });
+        return sameOrigin && requests === beforeClick ? route.continue() : route.abort();
       });
       const sockets = [];
       await context.routeWebSocket('**/*', (socket) => {
@@ -97,12 +98,37 @@ for (const path of ['/', '/i', '/j']) {
         return socket.close();
       });
 
+      await page.addInitScript(() => {
+        const attempts = (window.workerAttempts = []);
+        for (const name of ['Worker', 'SharedWorker']) {
+          window[name] = new Proxy(window[name], {
+            construct() {
+              attempts.push(name);
+              throw new DOMException('Worker blocked by test', 'SecurityError');
+            },
+          });
+        }
+      });
+      await page.goto('data:text/html,Worker%20recorder%20probe');
+      expect(
+        await page.evaluate(() => {
+          for (const Constructor of [Worker, SharedWorker]) {
+            try {
+              new Constructor('unused.js');
+            } catch (error) {
+              if (error.name !== 'SecurityError') throw error;
+            }
+          }
+          return window.workerAttempts;
+        }),
+      ).toEqual(['Worker', 'SharedWorker']);
+
       await page.goto(`${origin}${path}#${fragment}`);
       await page.evaluate((modes) => Object.assign(window.phoneActions, modes), {
         shareMode,
         denyCopy,
       });
-      clicked = true;
+      requests = afterClick;
       await page.locator('#phone-share').click();
       await expect
         .poll(() => page.evaluate(() => window.phoneActions))
@@ -118,12 +144,17 @@ for (const path of ['/', '/i', '/j']) {
 
       // A real request after each action proves interception and provides an event-driven barrier.
       expect(await page.evaluate(async (url) => (await fetch(url)).text(), probe)).toBe('observed');
-      expect(requests.filter(({ url }) => url === probe)).toHaveLength(1);
+      expect.soft(afterClick.filter(({ url }) => url === probe)).toHaveLength(1);
+      expect.soft(afterClick.length, 'requests after phone handoff').toBe(1);
       expect
-        .soft(requests.filter(({ sameOrigin }) => !sameOrigin).length, 'cross-origin requests')
+        .soft(await page.evaluate(() => window.workerAttempts), 'worker creation attempts')
+        .toEqual([]);
+      const allRequests = [...beforeClick, ...afterClick];
+      expect
+        .soft(allRequests.filter(({ sameOrigin }) => !sameOrigin).length, 'cross-origin requests')
         .toBe(0);
       expect.soft(sockets.length, 'WebSocket connection attempts').toBe(0);
-      for (const { url, headers, body } of requests) {
+      for (const { url, headers, body } of allRequests) {
         for (const [field, value] of Object.entries({
           url,
           headers: JSON.stringify(await headers),
