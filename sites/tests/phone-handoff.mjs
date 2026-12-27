@@ -1,9 +1,11 @@
-export async function mockPhoneHandoff(page, origin) {
+export async function mockPhoneHandoff(
+  page,
+  origin,
+  handleRoute = (route, sameOrigin) => (sameOrigin ? route.continue() : route.abort()),
+) {
   await page
     .context()
-    .route('**/*', (route) =>
-      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-    );
+    .route('**/*', (route) => handleRoute(route, new URL(route.request().url()).origin === origin));
   await page.addInitScript(() => {
     const actions = (window.phoneActions = { shares: [], copies: [] });
     Object.defineProperty(navigator, 'share', {
