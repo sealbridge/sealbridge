@@ -25,6 +25,7 @@ const words = {
     shareLink: 'Send this link to my PC',
     phoneNotice: 'You can’t use this invitation on a phone. Open it on your PC.',
     phoneCopied: 'Link copied. Send it to your PC.',
+    phoneCopyFailed: 'Copy the link from the address bar and send it to your PC.',
     botText:
       'Using Muse or Grok Bot? Give it the short invitation link directly, then check the peer name and six-digit confirmation number in chat.',
     safetyTitle: 'Share safely',
@@ -60,6 +61,7 @@ const words = {
     shareLink: 'このリンクを自分の PC に送る',
     phoneNotice: 'スマホではこの招待を使えません。PC で開いてください。',
     phoneCopied: 'リンクをコピーしました。自分の PC に送ってください。',
+    phoneCopyFailed: 'アドレス欄からリンクをコピーして、自分の PC に送ってください。',
     botText:
       'Muse や Grok Bot では、この短い招待リンクを直接渡し、チャットで相手の名前と 6 桁の確認番号を確かめてください。',
     safetyTitle: '安全に共有する',
@@ -122,35 +124,41 @@ for (const [button, command] of [
     }
   });
 }
-async function share(button) {
-  const url = 'https://sealbridge.app/j' + location.hash;
-  if (button === 'phone-share') {
-    if (!location.hash) return;
-    if (!navigator.share) {
-      try {
-        await navigator.clipboard.writeText(url);
-        await notify(button, text().phoneCopied);
-      } catch {
-        await notify(button, text().copyFailed);
-      }
-      return;
-    }
-  }
+$('share-link').addEventListener('click', async () => {
   if (!navigator.share) {
-    await notify(button, text().shareFallback);
+    await notify('share-link', text().shareFallback);
     return;
   }
   try {
-    await navigator.share({ url });
+    await navigator.share({ url: 'https://sealbridge.app/j' + location.hash });
   } catch {
-    await notify(button, text().shareClosed);
+    await notify('share-link', text().shareClosed);
   }
-}
+});
+$('phone-share').addEventListener('click', async () => {
+  if (!location.hash) return;
+  const url = 'https://sealbridge.app/j' + location.hash;
+  if (navigator.share) {
+    try {
+      await navigator.share({ url });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        await notify('phone-share', text().shareClosed);
+        return;
+      }
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    await notify('phone-share', text().phoneCopied);
+  } catch {
+    await notify('phone-share', text().phoneCopyFailed);
+  }
+});
 function renderPhoneHandoff() {
   $('phone-handoff').hidden = !location.hash;
 }
-$('share-link').addEventListener('click', () => share('share-link'));
-$('phone-share').addEventListener('click', () => share('phone-share'));
 window.addEventListener('hashchange', renderPhoneHandoff);
 renderPhoneHandoff();
 render();

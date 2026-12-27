@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { mockPhoneHandoff } from './phone-handoff.mjs';
 
 for (const port of [4173, 4174])
   test(`/j at ${port} keeps fragments opaque and makes no outbound requests`, async ({
@@ -112,15 +113,10 @@ test('join source never decodes or inspects invitation fields', async () => {
 
 test('short invite handoff is near the heading on phones and stays in step 3 on desktop', async ({
   page,
-  context,
 }) => {
   const origin = 'http://127.0.0.1:4174';
   const fragment = 'v=1&k=SI1-FRAGMENT-NEVER-SENT&r=unused.example';
-  await context.route('**/*', (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.addInitScript(() => Object.defineProperty(navigator, 'share', { value: undefined }));
+  await mockPhoneHandoff(page, origin);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/j#${fragment}`);
   const phoneShare = page.locator('#phone-share');
@@ -140,9 +136,11 @@ test('short invite handoff is near the heading on phones and stays in step 3 on 
     const guidanceBox = await notice.boundingBox();
     const shareBox = await phoneShare.boundingBox();
     expect(guidanceBox.y - heading.y - heading.height).toBeLessThan(40);
-    expect((await openApp.boundingBox()).y - shareBox.y - shareBox.height).toBeGreaterThan(12);
+    const intro = await page.locator('.lead').boundingBox();
+    expect(intro.y - shareBox.y - shareBox.height).toBeGreaterThanOrEqual(16);
+    await expect(openApp).not.toBeInViewport();
     await phoneShare.click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    expect(await page.evaluate(() => window.phoneActions.copies.at(-1))).toBe(
       'https://sealbridge.app/j#' + fragment,
     );
     await page.locator('#language').click();
@@ -160,6 +158,40 @@ test('short invite handoff is near the heading on phones and stays in step 3 on 
   await expect(phoneShare).toBeHidden();
   await page.locator('#copy-link').click();
   await expect(page.locator('#action-status')).toContainText('No invitation found.');
+});
+
+test('short invite shares the exact link and offers copy guidance when sharing fails', async ({
+  page,
+}) => {
+  const origin = 'http://127.0.0.1:4174';
+  const fragment = 'v=1&k=opaque%3Cfragment&r=unused.example';
+  const url = 'https://sealbridge.app/j#' + fragment;
+  await mockPhoneHandoff(page, origin);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin + '/j#' + fragment);
+  await page.locator('#language').click();
+  const share = page.locator('#phone-share');
+  const status = page.locator('#action-status');
+  await page.evaluate(() => (window.phoneActions.shareMode = 'success'));
+  await share.click();
+  expect(await page.evaluate(() => window.phoneActions.shares)).toEqual([{ url }]);
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([]);
+  await page.evaluate(() => (window.phoneActions.shareMode = 'AbortError'));
+  await share.click();
+  await expect(status).toHaveText('共有を閉じました。');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([]);
+  await page.evaluate(() => (window.phoneActions.shareMode = 'NotAllowedError'));
+  await share.click();
+  await expect(status).toHaveText('リンクをコピーしました。自分の PC に送ってください。');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([url]);
+  await page.evaluate(() => (window.phoneActions.denyCopy = true));
+  await share.click();
+  await expect(status).toHaveText('アドレス欄からリンクをコピーして、自分の PC に送ってください。');
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('#share-link').click();
+  await expect(status).toHaveText('共有を閉じました。');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([url, url]);
 });
 
 test('Japanese locale and narrow screens retain readable controls and local guide targets', async ({

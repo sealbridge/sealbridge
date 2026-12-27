@@ -9,6 +9,7 @@ import {
   parseAndVerifyInviteToken,
 } from '../../packages/core/dist/discovery.js';
 import { generateKeyPair, signPayload } from '../../packages/core/dist/crypto.js';
+import { mockPhoneHandoff } from './phone-handoff.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const receiver = 'http://127.0.0.1:4174/i';
@@ -120,15 +121,10 @@ test('valid invitation shows verified identity, local QR and supported CLI comma
 
 test('long invite handoff is near the heading only on phones with verified invitations', async ({
   page,
-  context,
 }) => {
   const origin = new URL(receiver).origin;
   const { token } = fixture();
-  await context.route('**/*', (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.addInitScript(() => Object.defineProperty(navigator, 'share', { value: undefined }));
+  await mockPhoneHandoff(page, origin);
   await page.setViewportSize({ width: 390, height: 844 });
   const share = page.locator('#phone-share');
   const notice = page.locator('[data-text=phoneNotice]');
@@ -144,7 +140,7 @@ test('long invite handoff is near the heading only on phones with verified invit
       const heading = await page.locator('h1').boundingBox();
       expect((await notice.boundingBox()).y - heading.y - heading.height).toBeLessThan(40);
       await share.click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      expect(await page.evaluate(() => window.phoneActions.copies.at(-1))).toBe(
         'https://sealbridge.app/i#' + token,
       );
       await page.locator('#language').click();
@@ -164,6 +160,74 @@ test('long invite handoff is near the heading only on phones with verified invit
     await page.goto(receiver + '#' + fragment);
     await expect(page.locator('#status')).toContainText(message);
     await expect(share).toBeHidden();
+  }
+});
+
+test('long invite shares the exact link, respects cancellation and explains copy failure', async ({
+  page,
+}) => {
+  const { token } = fixture();
+  const url = 'https://sealbridge.app/i#' + token;
+  await mockPhoneHandoff(page, new URL(receiver).origin);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(receiver + '#' + token);
+  const share = page.locator('#phone-share');
+  const status = page.locator('#phone-status');
+  await page.evaluate(() => (window.phoneActions.shareMode = 'success'));
+  await share.click();
+  expect(await page.evaluate(() => window.phoneActions.shares)).toEqual([{ url }]);
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([]);
+  await page.evaluate(() => (window.phoneActions.shareMode = 'AbortError'));
+  await share.click();
+  expect(await page.evaluate(() => window.phoneActions.shares)).toEqual([{ url }, { url }]);
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([]);
+  await expect(status).toBeEmpty();
+  await page.evaluate(() => (window.phoneActions.shareMode = 'NotAllowedError'));
+  await share.click();
+  await expect(status).toHaveText('Link copied. Send it to your PC.');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([url]);
+  await page.evaluate(() => (window.phoneActions.denyCopy = true));
+  await share.click();
+  await expect(status).toHaveText('Copy the link from the address bar and send it to your PC.');
+});
+
+test('landscape phones show the handoff while matching desktop and tablet dimensions keep their controls', async ({
+  browser,
+}) => {
+  const { token } = fixture();
+  for (const [viewport, touch, handoff] of [
+    [{ width: 844, height: 390 }, true, true],
+    [{ width: 844, height: 390 }, false, false],
+    [{ width: 960, height: 720 }, true, false],
+  ]) {
+    const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch });
+    const origin = new URL(receiver).origin;
+    await mockPhoneHandoff(page, origin);
+    for (const path of ['/i#' + token, '/j#v=1&k=opaque']) {
+      await page.goto(origin + path);
+      const share = page.locator('#phone-share');
+      const notice = page.locator('[data-text=phoneNotice]');
+      if (handoff) {
+        await expect(notice).toBeVisible();
+        await expect(share).toBeVisible();
+        const heading = await page.locator('h1').boundingBox();
+        const guidance = await notice.boundingBox();
+        const button = await share.boundingBox();
+        expect(guidance.y - heading.y - heading.height).toBeLessThan(40);
+        expect(button.y + button.height).toBeLessThanOrEqual(viewport.height);
+        if (path.startsWith('/j')) {
+          const intro = await page.locator('.lead').boundingBox();
+          expect(intro.y - button.y - button.height).toBeGreaterThanOrEqual(16);
+          await expect(page.locator('#share-link')).toBeHidden();
+          await expect(page.locator('#open-app')).not.toBeInViewport();
+        }
+      } else {
+        await expect(notice).toBeHidden();
+        await expect(share).toBeHidden();
+        if (path.startsWith('/j')) await expect(page.locator('#share-link')).toBeVisible();
+      }
+    }
+    await page.close();
   }
 });
 
