@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { mockPhoneHandoff } from './phone-handoff.mjs';
 
 for (const port of [4173, 4174])
   test(`/j at ${port} keeps fragments opaque and makes no outbound requests`, async ({
@@ -108,6 +109,89 @@ test('join source never decodes or inspects invitation fields', async () => {
   expect(source).not.toMatch(
     /decode|JSON\.parse|URLSearchParams|fetch\(|XMLHttpRequest|WebSocket|localStorage|sessionStorage|console\./,
   );
+});
+
+test('short invite handoff is near the heading on phones and stays in step 3 on desktop', async ({
+  page,
+}) => {
+  const origin = 'http://127.0.0.1:4174';
+  const fragment = 'v=1&k=SI1-FRAGMENT-NEVER-SENT&r=unused.example';
+  await mockPhoneHandoff(page, origin);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/j#${fragment}`);
+  const phoneShare = page.locator('#phone-share');
+  const notice = page.locator('[data-text=phoneNotice]');
+  const desktopShare = page.locator('#share-link');
+  const openApp = page.locator('#open-app');
+  for (const [language, guidance, label] of [
+    ['en', 'Open it on your PC.', 'Send this link to my PC'],
+    ['ja', 'PC で開いてください。', 'このリンクを自分の PC に送る'],
+  ]) {
+    await expect(page.locator('html')).toHaveAttribute('lang', language);
+    await expect(notice).toContainText(guidance);
+    await expect(phoneShare).toHaveAccessibleName(label);
+    await expect(phoneShare).toBeInViewport({ ratio: 1 });
+    await expect(desktopShare).toBeHidden();
+    const heading = await page.locator('h1').boundingBox();
+    const guidanceBox = await notice.boundingBox();
+    const shareBox = await phoneShare.boundingBox();
+    expect(guidanceBox.y - heading.y - heading.height).toBeLessThan(40);
+    const intro = await page.locator('.lead').boundingBox();
+    expect(intro.y - shareBox.y - shareBox.height).toBeGreaterThanOrEqual(16);
+    await expect(openApp).not.toBeInViewport();
+    await phoneShare.click();
+    expect(await page.evaluate(() => window.phoneActions.copies.at(-1))).toBe(
+      'https://sealbridge.app/j#' + fragment,
+    );
+    await page.locator('#language').click();
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(notice).toBeHidden();
+  await expect(phoneShare).toBeHidden();
+  await expect(desktopShare).toBeVisible();
+  const desktop = await openApp.boundingBox();
+  const share = await desktopShare.boundingBox();
+  expect(share.y).toBe(desktop.y);
+  expect(share.x).toBeGreaterThan(desktop.x + desktop.width);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin + '/j#');
+  await expect(phoneShare).toBeHidden();
+  await page.locator('#copy-link').click();
+  await expect(page.locator('#action-status')).toContainText('No invitation found.');
+});
+
+test('short invite shares the exact link and offers copy guidance when sharing fails', async ({
+  page,
+}) => {
+  const origin = 'http://127.0.0.1:4174';
+  const fragment = 'v=1&k=opaque%3Cfragment&r=unused.example';
+  const url = 'https://sealbridge.app/j#' + fragment;
+  await mockPhoneHandoff(page, origin);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin + '/j#' + fragment);
+  await page.locator('#language').click();
+  const share = page.locator('#phone-share');
+  const status = page.locator('#action-status');
+  await page.evaluate(() => (window.phoneActions.shareMode = 'success'));
+  await share.click();
+  expect(await page.evaluate(() => window.phoneActions.shares)).toEqual([{ url }]);
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([]);
+  await page.evaluate(() => (window.phoneActions.shareMode = 'AbortError'));
+  await share.click();
+  await expect(status).toHaveText('共有を閉じました。');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([]);
+  await page.evaluate(() => (window.phoneActions.shareMode = 'NotAllowedError'));
+  await share.click();
+  await expect(status).toHaveText('リンクをコピーしました。自分の PC に送ってください。');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([url]);
+  await page.evaluate(() => (window.phoneActions.denyCopy = true));
+  await share.click();
+  await expect(status).toHaveText('アドレス欄からリンクをコピーして、自分の PC に送ってください。');
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('#share-link').click();
+  await expect(status).toHaveText('共有を閉じました。');
+  expect(await page.evaluate(() => window.phoneActions.copies)).toEqual([url, url]);
 });
 
 test('Japanese locale and narrow screens retain readable controls and local guide targets', async ({

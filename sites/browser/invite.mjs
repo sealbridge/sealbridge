@@ -39,6 +39,10 @@ const words = {
     acceptText:
       'On the same machine and OS account as your Sealbridge MCP server, copy the invitation link and run sealbridge accept --paste yourself. This long-link import stays local and grants no connection or work permission. The command below includes the link and may appear in shell history or process inspection. See the guide for other import methods.',
     copyLink: 'Copy invitation link',
+    phoneNotice: 'You can’t use this invitation on a phone. Open it on your PC.',
+    phoneShare: 'Send this link to my PC',
+    phoneCopied: 'Link copied. Send it to your PC.',
+    phoneCopyFailed: 'Copy the link from the address bar and send it to your PC.',
     nextTitle: '03 / Select the saved worker',
     nextText:
       'Run sealbridge invites list, or ask your host to call acp_list_invites and use the returned workerRef or exact alias in acp_delegate_task. The model does not need the invitation token. Delegation sends task input externally under the configured approval policy; importing does not approve work. A remote MCP server needs the import on its own machine and OS account.',
@@ -81,6 +85,10 @@ const words = {
     acceptText:
       'Sealbridge MCP サーバーと同じ端末・OS アカウントで招待リンクをコピーし、ご自身で sealbridge accept --paste を実行してください。この長いリンクの取り込みはローカルで完結し、接続や仕事の許可を与えません。下のコマンドにはリンクが含まれ、シェル履歴やプロセス一覧に残る場合があります。ほかの取り込み方法はガイドを参照してください。',
     copyLink: '招待リンクをコピー',
+    phoneNotice: 'スマホではこの招待を使えません。PC で開いてください。',
+    phoneShare: 'このリンクを自分の PC に送る',
+    phoneCopied: 'リンクをコピーしました。自分の PC に送ってください。',
+    phoneCopyFailed: 'アドレス欄からリンクをコピーして、自分の PC に送ってください。',
     nextTitle: '03 / 保存したワーカーを選ぶ',
     nextText:
       'sealbridge invites list を実行するか、ホストに acp_list_invites を呼び出してもらい、返された workerRef または正確な別名を acp_delegate_task に渡します。モデルに招待トークンを渡す必要はありません。依頼時は設定済みの承認方針に従い仕事の入力を外部に送信します。保存だけでは仕事を承認しません。リモート MCP サーバーの場合は、その端末と OS アカウントで保存してください。',
@@ -105,6 +113,8 @@ function render() {
     element.textContent = w[element.dataset.text];
   $('guide').href = `https://sealbridge.dev/${japanese ? 'ja/docs/README.ja' : 'en/docs/README'}/`;
   $('verified').hidden = true;
+  $('phone-handoff').hidden = true;
+  $('phone-status').textContent = '';
   $('qr').replaceChildren();
   $('command').textContent = '';
   $('automation').textContent = '';
@@ -140,6 +150,7 @@ function render() {
     }).format(expiry);
     $('command').textContent = command;
     $('verified').hidden = false;
+    $('phone-handoff').hidden = false;
     // Recheck while the tab stays open, including long-lived invites beyond timer limits.
     expiryTimer = setTimeout(render, Math.min(Math.max(1, expiry - Date.now()), 60_000));
     try {
@@ -197,6 +208,30 @@ $('language').addEventListener('click', () => {
 $('copy-install').addEventListener('click', () => copy('install'));
 $('copy-command').addEventListener('click', () => copy('command'));
 $('copy-link').addEventListener('click', () => copy('link'));
+$('phone-share').addEventListener('click', async () => {
+  const w = words[japanese ? 'ja' : 'en'];
+  let link;
+  try {
+    ({ link } = verifyFragment(location.hash));
+  } catch {
+    render();
+    return;
+  }
+  if (navigator.share) {
+    try {
+      await navigator.share({ url: link });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    $('phone-status').textContent = w.phoneCopied;
+  } catch {
+    $('phone-status').textContent = w.phoneCopyFailed;
+  }
+});
 window.addEventListener('hashchange', render);
 window.addEventListener('pageshow', render);
 document.addEventListener('visibilitychange', () => {

@@ -23,6 +23,9 @@ const words = {
     guide: 'Review and invitation guide',
     openApp: 'Open in Desktop',
     shareLink: 'Send this link to my PC',
+    phoneNotice: 'You can’t use this invitation on a phone. Open it on your PC.',
+    phoneCopied: 'Link copied. Send it to your PC.',
+    phoneCopyFailed: 'Copy the link from the address bar and send it to your PC.',
     botText:
       'Using Muse or Grok Bot? Give it the short invitation link directly, then check the peer name and six-digit confirmation number in chat.',
     safetyTitle: 'Share safely',
@@ -56,6 +59,9 @@ const words = {
     guide: 'レビューと招待のガイド',
     openApp: 'Desktop で開く',
     shareLink: 'このリンクを自分の PC に送る',
+    phoneNotice: 'スマホではこの招待を使えません。PC で開いてください。',
+    phoneCopied: 'リンクをコピーしました。自分の PC に送ってください。',
+    phoneCopyFailed: 'アドレス欄からリンクをコピーして、自分の PC に送ってください。',
     botText:
       'Muse や Grok Bot では、この短い招待リンクを直接渡し、チャットで相手の名前と 6 桁の確認番号を確かめてください。',
     safetyTitle: '安全に共有する',
@@ -129,4 +135,30 @@ $('share-link').addEventListener('click', async () => {
     await notify('share-link', text().shareClosed);
   }
 });
+$('phone-share').addEventListener('click', async () => {
+  if (!location.hash) return;
+  const url = 'https://sealbridge.app/j' + location.hash;
+  if (navigator.share) {
+    try {
+      await navigator.share({ url });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        await notify('phone-share', text().shareClosed);
+        return;
+      }
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    await notify('phone-share', text().phoneCopied);
+  } catch {
+    await notify('phone-share', text().phoneCopyFailed);
+  }
+});
+function renderPhoneHandoff() {
+  $('phone-handoff').hidden = !location.hash;
+}
+window.addEventListener('hashchange', renderPhoneHandoff);
+renderPhoneHandoff();
 render();
