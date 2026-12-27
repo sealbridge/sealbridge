@@ -46,6 +46,7 @@ Ubuntu and Windows using Node.js 22 and 24. CI also checks real Codex proxy rout
 static sites, security proofs and the demo; installer checks run separately.
 See [the CI workflow](.github/workflows/conformance.yml) for the exact steps.
 Local checks do not replace the required CI checks.
+For every release, verify both sealbridge.dev and sealbridge.app by following the [deployment handoff steps](docs/sites.md#deployment-handoff-requires-separate-authorization).
 
 Use conventional commit subjects such as `fix: explain the user-visible fix`
 or `docs: clarify setup`. Keep commits and PRs focused. In the PR, explain the

@@ -46,6 +46,7 @@ PR は Node.js 22 と 24 を使う macOS・Ubuntu・Windows の必須 conformanc
 セキュリティ検証、デモも確認します。インストーラーのチェックは別途実行されます。
 正確な手順は [CI ワークフロー](.github/workflows/conformance.yml) を参照してください。
 ローカルの検証に加え、必須 CI の通過が必要です。
+リリースのたびに、[公開の引き継ぎ手順](docs/sites.ja.md#公開の引き継ぎ別途承認が必要)に沿って sealbridge.dev と sealbridge.app の両方を確認してください。
 
 コミットの件名は `fix: 利用者に影響する修正内容` や `docs: セットアップの説明を改善`
 のような Conventional Commits 形式にします。コミットと PR の目的を絞り、
