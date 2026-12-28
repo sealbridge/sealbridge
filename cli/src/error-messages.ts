@@ -212,6 +212,10 @@ const reasons: [RegExp, string][] = [
     'ファイルまたはコマンドを利用できません。指定したパスとアクセス権を確認してください。',
   ],
   [
+    /^INVALID_OR_REPLAYED_SESSION_ENVELOPE$/,
+    '相手の応答を確認できませんでした。相手はすでに作業を終えている場合があります。相手に状況を確認してから送り直してください。新しい依頼として送ると、同じ作業がもう一度行われる場合があります。',
+  ],
+  [
     /INVALID|MISSING|CONFLICTING|Missing |Unexpected |Duplicate |Unknown option/,
     '入力または設定が正しくありません。ファイル内容とオプションを --help で確認してください。',
   ],
@@ -222,6 +226,10 @@ const reasons: [RegExp, string][] = [
 ];
 
 const nextSteps: [RegExp, string][] = [
+  [
+    /^INVALID_OR_REPLAYED_SESSION_ENVELOPE$/,
+    'Could not validate the reply. The recipient may have completed the work. Check with them before resending. Sending a new request may repeat the work.',
+  ],
   [
     /\b(APP_CONFIG|IDENTITY|INVITE_STORE|PROTOCOL_STORE|QUARANTINE|PASSKEY_STATE)_BUSY\b/,
     'A local file is busy with a concurrent read or write. Retry the operation after the update finishes. Do not delete locks, settings or keys based on this error alone. Tasks are not resent automatically.',

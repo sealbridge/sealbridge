@@ -102,6 +102,8 @@ export interface RelayReceiveFilter {
   role?: RelayInboxRole;
   peek?: boolean;
   lease?: boolean;
+  /** Local HTTP client scope for a reader whose task IDs change between polls. */
+  bufferScope?: object;
 }
 interface StoredEnvelope {
   envelope: SignedEnvelope;

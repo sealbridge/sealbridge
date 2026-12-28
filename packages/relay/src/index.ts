@@ -406,6 +406,7 @@ export class HttpRelayClient extends RelayCredentials implements RelayTransport 
     this.statusPins.set(envelopeId, relayDid);
   }
   private buffered = new Map<string, SignedEnvelope[]>();
+  private scopedBuffers = new WeakMap<object, Map<string, SignedEnvelope[]>>();
   private delivered = new Map<string, { expires: number; acknowledged: boolean }>();
   private readonly baseFetcher: typeof fetch;
   protected readonly security: RelayClientSecurityOptions;
@@ -749,16 +750,28 @@ export class HttpRelayClient extends RelayCredentials implements RelayTransport 
     filter?: RelayReceiveFilter,
   ): Promise<SignedEnvelope | undefined> {
     const normalized = normalizeReceiveFilter(filter);
+    const { taskIds } = normalized;
+    const scope = normalized.peek ? undefined : filter?.bufferScope;
+    if (scope) signal?.throwIfAborted();
+    let buffers = this.buffered;
+    if (scope) {
+      buffers = this.scopedBuffers.get(scope) ?? new Map();
+      this.scopedBuffers.set(scope, buffers);
+    }
     const bufferKey =
       recipientDid +
       '\0' +
       (normalized.lease ? 'lease:' : '') +
       (normalized.role ?? '') +
       '\0' +
-      (normalized.taskIds ? [...normalized.taskIds].sort().join(',') : '');
+      (!scope && taskIds ? [...taskIds].sort().join(',') : '');
     if (!normalized.peek) {
-      const queue = this.buffered.get(bufferKey) ?? [];
-      if (queue.length) return queue.shift();
+      const queue = buffers.get(bufferKey);
+      if (queue?.length) {
+        const at =
+          scope && taskIds ? queue.findIndex((frame) => taskIds.has(frame.payload.taskId)) : 0;
+        if (at >= 0) return queue.splice(at, 1)[0];
+      }
     }
     const params = new URLSearchParams({ recipient: recipientDid });
     if (waitMs !== undefined) params.set('waitMs', String(waitMs));
@@ -778,7 +791,14 @@ export class HttpRelayClient extends RelayCredentials implements RelayTransport 
         if (r.status === 204) return [];
         const body = (await r.json()) as SignedEnvelope | { envelopes: SignedEnvelope[] };
         const envelopes = 'envelopes' in body ? body.envelopes : [body];
-        if (!Array.isArray(envelopes) || envelopes.some((e) => !verifyEnvelope(e, recipientDid)))
+        if (
+          !Array.isArray(envelopes) ||
+          envelopes.some(
+            (e) =>
+              !verifyEnvelope(e, recipientDid) ||
+              (scope && taskIds && !taskIds.has(e.payload.taskId)),
+          )
+        )
           throw new Error('RELAY_TAMPERING_DETECTED');
         return envelopes;
       },
@@ -789,8 +809,15 @@ export class HttpRelayClient extends RelayCredentials implements RelayTransport 
     for (const envelope of values)
       if (!normalized.lease || (await this.rememberDelivery(recipientDid, envelope, signal)))
         fresh.push(envelope);
-    this.buffered.set(bufferKey, fresh);
-    return fresh.shift();
+    const first = fresh.shift();
+    if (scope) {
+      const queue = buffers.get(bufferKey);
+      if (queue) queue.push(...fresh);
+      else if (fresh.length) buffers.set(bufferKey, fresh);
+    } else {
+      buffers.set(bufferKey, fresh);
+    }
+    return first;
   }
 
   protected async rememberDelivery(
