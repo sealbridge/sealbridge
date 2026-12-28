@@ -178,6 +178,13 @@ and a `peerOwnerDid` field. For multi-worker calls, the client gathers required 
 consents before the first send. A refusal, timeout or expired invitation cancels the batch.
 See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
 
+A failed or unanswered webhook or SDK approval cancels the entire batch. SDK
+errors retain the original exception in `cause`. An offer attached to a task
+travels only with its proposal. If the task ends without delivery, submit it again.
+Connection sync cannot send that offer separately. Implementations of
+`ConnectionPersistencePort.recordOutgoing` must accept `undefined` for the outbox
+argument when an offer travels with a proposal.
+
 ## Audit evidence
 
 `parseJsonl` / `verifyAudit` retain their bilateral-only contracts. Use `parseAuditJsonl` / `verifyAuditEvidence` for the `AuditEvidence` union (`AuditBundle | InterruptedAuditBundle`). Worker-only format-1 terminals return `UNILATERALLY_CLOSED` with `valid:false`, even with matching external pins; ordinary result APIs still require bilateral bundles. `createAuditInterruption`, the interruption-aware stores, and public evidence types are exported from `sealbridge/sdk`. See [storage, pins, durability, and requester comparison rules](audit-interruption.md).

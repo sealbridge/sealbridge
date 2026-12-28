@@ -4691,17 +4691,20 @@ export class RequesterClient {
         approvalSignal.throwIfAborted();
         await operation?.authorize(childIndex, evidence);
       } catch (error) {
-        if (consent && !options.signal?.aborted) {
-          const code = approvalSignal.aborted
+        if (options.signal?.aborted) throw new Error('APPROVAL_ABORTED', { cause: error });
+        const code =
+          approvalSignal.aborted ||
+          (error instanceof Error &&
+            (error.name === 'TimeoutError' || error.message === 'APPROVAL_TIMEOUT'))
             ? 'APPROVAL_TIMEOUT'
-            : error instanceof Error
-              ? error.message
-              : '';
-          if (code === 'APPROVAL_TIMEOUT' || code === 'APPROVAL_REJECTED')
-            consent.group.cancel(new DelegationConsentError(code, peer, error));
+            : error instanceof Error && error.message === 'APPROVAL_REJECTED'
+              ? 'APPROVAL_REJECTED'
+              : undefined;
+        if (code || consent) {
+          const failure = new DelegationConsentError(code ?? 'APPROVAL_FAILED', peer, error);
+          consent?.group.cancel(failure);
+          throw failure;
         }
-        if (approvalSignal.aborted)
-          throw new Error(options.signal?.aborted ? 'APPROVAL_ABORTED' : 'APPROVAL_TIMEOUT');
         throw error;
       }
       if (invite)
@@ -4898,6 +4901,7 @@ export class RequesterClient {
                   const approved = await abortable(provider.review(context), signal);
                   if (approved !== true) throw new Error('APPROVAL_REJECTED');
                 } catch (error) {
+                  if (options.signal?.aborted) throw error;
                   if (error instanceof Error && error.message === 'APPROVAL_REJECTED') {
                     const refusal = new DelegationConsentError(
                       'CONNECTION_CONSENT_REJECTED',
@@ -4918,6 +4922,15 @@ export class RequesterClient {
                     );
                     consent?.group.cancel(timeout);
                     throw timeout;
+                  }
+                  if (consent && !signal.aborted) {
+                    const failure = new DelegationConsentError(
+                      'CONNECTION_CONSENT_FAILED',
+                      peer,
+                      error,
+                    );
+                    consent.group.cancel(failure);
+                    throw failure;
                   }
                   throw error;
                 }

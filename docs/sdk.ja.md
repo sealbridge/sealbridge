@@ -168,6 +168,12 @@ JSON の metadata・イベントを受け取ります。`now`・`transportFactor
 [MCP の説明](../README.ja.md)も
 参照してください。
 
+webhook や SDK の承認処理が失敗または時間切れになると全件を中止します。SDK エラーの
+`cause` で元の例外を確認できます。依頼に添付する接続申し込みは依頼と一緒にだけ届きます。
+未配達で終了した場合は依頼を送り直してください。接続同期で申し込みだけを送ることはできません。
+`ConnectionPersistencePort.recordOutgoing` の実装は、依頼に添付する場合に outbox 引数の
+`undefined` を受け付ける必要があります。
+
 ## 監査の中断証拠
 
 `parseJsonl` / `verifyAudit` は双方署名の形式専用を維持します。`parseAuditJsonl` / `verifyAuditEvidence` は `AuditEvidence`（`AuditBundle | InterruptedAuditBundle`）を扱い、ワーカー単独の形式 1 の終端は、外部ピンが一致しても `UNILATERALLY_CLOSED`・`valid:false` です。`createAuditInterruption`・対応ストア・関連公開型も `sealbridge/sdk` から利用できます。[保存形式・ピン・永続化・依頼者との照合規則（英語）](audit-interruption.md)を参照してください。

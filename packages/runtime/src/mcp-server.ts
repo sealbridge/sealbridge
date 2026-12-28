@@ -783,15 +783,15 @@ export class AcpMcpServer {
             peerOwnerDid: error.peerOwnerDid,
             sent: false,
             message:
-              error.code === 'APPROVAL_REJECTED'
-                ? 'Send approval was declined. No tasks or connection offers were sent.'
-                : error.code === 'APPROVAL_TIMEOUT'
-                  ? 'Send approval timed out. No tasks or connection offers were sent.'
-                  : error.code === 'INVITE_EXPIRED'
-                    ? 'A worker invitation expired. No tasks or connection offers were sent.'
-                    : error.code === 'CONNECTION_CONSENT_TIMEOUT'
-                      ? 'Connection consent timed out. No tasks or connection offers were sent.'
-                      : 'Connection consent was declined. No tasks or connection offers were sent.',
+              {
+                APPROVAL_REJECTED: 'Send approval was declined.',
+                APPROVAL_TIMEOUT: 'Send approval timed out.',
+                APPROVAL_FAILED: 'Send approval failed.',
+                INVITE_EXPIRED: 'A worker invitation expired.',
+                CONNECTION_CONSENT_TIMEOUT: 'Connection consent timed out.',
+                CONNECTION_CONSENT_REJECTED: 'Connection consent was declined.',
+                CONNECTION_CONSENT_FAILED: 'Connection review failed.',
+              }[error.code] + ' No tasks or connection offers were sent.',
           },
           true,
         );

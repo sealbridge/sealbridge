@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
 import { digest } from '../packages/core/src/index.js';
 import { connectionIdFor } from '../packages/runtime/src/connection-service.js';
 import {
   RequesterClient,
+  PolicyAutoApprovalProvider,
+  WebhookApprovalProvider,
   WorkerTrustStore,
   workerIntakePath,
 } from '../packages/runtime/src/index.js';
@@ -19,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-function setup(requireInteractiveApproval: boolean, multi = false) {
+function setup(requireInteractiveApproval: boolean, multi = false, webhookUrl?: string) {
   const first = admissionFixture({ onEvent: vi.fn() }, true);
   const fixtures = multi
     ? [first, admissionFixture({ relay: first.relay, onEvent: vi.fn() }, true)]
@@ -32,6 +35,15 @@ function setup(requireInteractiveApproval: boolean, multi = false) {
     identityOptions: first.identityOptions,
     requireInteractiveApproval,
     approvalTimeoutMs: 1000,
+    ...(webhookUrl
+      ? {
+          approvalProvider: new WebhookApprovalProvider(first.requester, {
+            url: webhookUrl,
+            response: 'owner-decision',
+            timeoutMs: 400,
+          }),
+        }
+      : {}),
   };
   const h = harness(serverOptions);
   const stop = new AbortController();
@@ -88,6 +100,117 @@ function setup(requireInteractiveApproval: boolean, multi = false) {
 
 const approve = (key: 'connect' | 'approved') => ({
   result: { action: 'accept', content: { [key]: true } },
+});
+
+it.each(['send', 'connection'])('cancels the SDK batch when %s review throws', async (stage) => {
+  const test = setup(false, true);
+  const failed = test.fixtures[1].owner.did;
+  const cause = new Error('review provider failed');
+  const review = async (peer: string) => {
+    if (peer === failed) throw cause;
+    return true;
+  };
+  const client = new RequesterClient({
+    owner: test.first.requester,
+    approvalProvider: new PolicyAutoApprovalProvider(test.first.requester),
+    relay: test.first.relay,
+    pendingRelayUrl: 'https://relay.example',
+    identityOptions: test.first.identityOptions,
+    ...(stage === 'connection'
+      ? {
+          connectionReview: {
+            kind: 'human' as const,
+            review: ({ peerOwnerDid }: { peerOwnerDid: string }) => review(peerOwnerDid),
+          },
+        }
+      : {}),
+  });
+  try {
+    const result = await client
+      .delegateMulti({
+        ...test.first.task,
+        workers: test.fixtures.map((f) => ({
+          workerDid: f.owner.did,
+          inviteToken: f.worker.invite(),
+        })),
+        mode: 'race',
+        ...(stage === 'send'
+          ? {
+              beforePropose: async ({ manifest }) => {
+                await review(manifest.worker!.ownerDid);
+              },
+            }
+          : {}),
+      })
+      .catch((error: unknown) => error);
+    expectUnsent(test);
+    expect(result).toMatchObject({ cause, peerOwnerDid: failed });
+  } finally {
+    await test.close();
+  }
+});
+
+it.each(['disconnect', 'timeout'])(
+  'sends nothing when a loopback approval webhook ends in %s',
+  async (mode) => {
+    let calls = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      if (++calls === 1) response.end('{"approved":true}');
+      else if (mode === 'disconnect') request.socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
+    const test = setup(false, true, 'http://127.0.0.1:' + address.port);
+    try {
+      await initialize(test.h, {});
+      test.request({ quorumSize: 2 });
+      const result = body(await test.result());
+      expect(calls).toBe(2);
+      expectUnsent(test);
+      expect(result).toMatchObject({
+        error: mode === 'timeout' ? 'APPROVAL_TIMEOUT' : 'APPROVAL_FAILED',
+        sent: false,
+        peerOwnerDid: expect.any(String),
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await test.close();
+    }
+  },
+);
+
+it('checks the full batch again when an invite expires during review', async () => {
+  const test = setup(false, true);
+  try {
+    await initialize(test.h, { elicitation: { form: {} } });
+    test.request({
+      workers: test.fixtures.map((f, index) => ({
+        workerDid: f.owner.did,
+        inviteToken: f.worker.invite(index ? 1 : 3600),
+      })),
+    });
+    const prompts = await Promise.all([form(test.h), form(test.h, 1)]);
+    for (const prompt of prompts) {
+      if (prompt.params.message.includes(test.fixtures[1].owner.did)) continue;
+      test.reply(prompt, approve('connect'));
+    }
+    vi.setSystemTime(Date.now() + 2000);
+    test.reply(
+      prompts.find((prompt) => prompt.params.message.includes(test.fixtures[1].owner.did)),
+      approve('connect'),
+    );
+    expect(body(await test.result())).toMatchObject({
+      error: 'INVITE_EXPIRED',
+      peerOwnerDid: test.fixtures[1].owner.did,
+      sent: false,
+    });
+    expectUnsent(test);
+  } finally {
+    await test.close();
+  }
 });
 const refusals = [
   ['decline', { result: { action: 'decline' } }],
@@ -261,18 +384,26 @@ it('identifies the unsent recipient when a single task expires during connection
   }
 });
 
-it('distinguishes a refused send approval from refused connection consent', async () => {
-  const test = setup(true);
-  try {
-    await initialize(test.h, { elicitation: { form: {} } });
-    test.request();
-    test.reply(await form(test.h), refusals[0][1]);
-    expect(body(await test.result()).error).toBe('APPROVAL_REJECTED');
-    expectUnsent(test);
-  } finally {
-    await test.close();
-  }
-});
+it.each(['decline', 'timeout'])(
+  'identifies the unsent peer after single send approval %s',
+  async (decision) => {
+    const test = setup(true);
+    try {
+      await initialize(test.h, { elicitation: { form: {} } });
+      test.request();
+      const prompt = await form(test.h);
+      if (decision === 'decline') test.reply(prompt, refusals[0][1]);
+      expect(body(await test.result())).toMatchObject({
+        error: decision === 'decline' ? 'APPROVAL_REJECTED' : 'APPROVAL_TIMEOUT',
+        sent: false,
+        peerOwnerDid: test.first.owner.did,
+      });
+      expectUnsent(test);
+    } finally {
+      await test.close();
+    }
+  },
+);
 
 it('sends without prompting when the host has no form support and approvals are off', async () => {
   const test = setup(false);

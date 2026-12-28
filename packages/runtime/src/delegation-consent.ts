@@ -8,6 +8,8 @@ export class DelegationConsentError extends Error {
       | 'CONNECTION_CONSENT_TIMEOUT'
       | 'APPROVAL_REJECTED'
       | 'APPROVAL_TIMEOUT'
+      | 'APPROVAL_FAILED'
+      | 'CONNECTION_CONSENT_FAILED'
       | 'INVITE_EXPIRED',
     readonly peerOwnerDid: string,
     cause: unknown,
