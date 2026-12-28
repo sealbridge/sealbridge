@@ -460,6 +460,8 @@ function forwardToWorkerListener(did: string, envelope: SignedEnvelope): boolean
  */
 class RecipientInbox {
   private readonly mailboxes = new Map<string, TaskMailbox>();
+  private readonly taskBufferScope = {};
+  private readonly controlBufferScope = {};
   private wake?: () => void;
   private readAbort?: AbortController;
   private started = false;
@@ -538,17 +540,19 @@ class RecipientInbox {
     if (eventType === 'AUDIT_ENTRY' && seq === 1) return true;
     return false;
   }
-  private taskFilter(): RelayReceiveFilter {
-    if (this.mailboxes.size === 0) return { taskId: this.statusIds() };
-    if (this.connections) return { taskId: [...this.mailboxes.keys()] };
-    return this.delivery
-      ? { role: 'requester', taskId: [...this.mailboxes.keys()] }
-      : { role: 'requester' };
+  private taskFilter(statusIds: string[]): RelayReceiveFilter {
+    if (this.mailboxes.size === 0)
+      return { taskId: statusIds, bufferScope: this.controlBufferScope };
+    return {
+      role: 'requester',
+      ...(this.delivery || this.connections ? { taskId: [...this.mailboxes.keys()] } : {}),
+      bufferScope: this.taskBufferScope,
+    };
   }
   private async pump(): Promise<void> {
-    let filter = this.taskFilter();
     for (;;) {
-      if (this.mailboxes.size === 0 && this.statusIds().length === 0) {
+      const statusIds = this.mailboxes.size === 0 ? this.statusIds() : [];
+      if (this.mailboxes.size === 0 && statusIds.length === 0) {
         await new Promise<void>((resolve) => {
           if (this.mailboxes.size > 0 || this.statusIds().length > 0) {
             resolve();
@@ -556,7 +560,6 @@ class RecipientInbox {
           }
           this.wake = resolve;
         });
-        filter = this.taskFilter();
         continue;
       }
       const controller = new AbortController();
@@ -570,6 +573,7 @@ class RecipientInbox {
           return taskId.length
             ? await this.relay.receive(this.did, 0, controller.signal, {
                 taskId,
+                bufferScope: this.controlBufferScope,
                 lease: this.relay.acknowledgeDelivery !== undefined,
               })
             : undefined;
@@ -582,14 +586,9 @@ class RecipientInbox {
             this.relay,
             this.did,
             controller.signal,
-            () => filter,
+            () => this.taskFilter(statusIds),
             undefined,
-            () => {
-              // A changed filter may strand replies buffered under the old filter.
-              // Refresh after an empty poll, when the old response has been drained.
-              if (this.mailboxes.size > 0) filter = this.taskFilter();
-              return readControl();
-            },
+            readControl,
           ));
         if (envelope.payload.eventType === 'DELIVERY_STATUS' && this.delivery) {
           try {
@@ -608,10 +607,7 @@ class RecipientInbox {
         }
         this.mailboxes.get(envelope.payload.taskId)?.push(envelope);
       } catch (error) {
-        if (controller.signal.aborted) {
-          filter = this.taskFilter();
-          continue;
-        }
+        if (controller.signal.aborted) continue;
         this.error = relayDiagnostic(error);
         controller.abort(this.error);
         for (const mailbox of this.mailboxes.values()) mailbox.close(this.error);

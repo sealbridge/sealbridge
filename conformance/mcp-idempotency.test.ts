@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,7 @@ import {
   generateKeyPair,
   signApproval,
 } from '../packages/core/src/index.js';
-import type { Json, KeyPair } from '../packages/core/src/index.js';
+import type { KeyPair } from '../packages/core/src/index.js';
 import { InMemoryRelay } from '../packages/relay/src/index.js';
 import {
   AcpMcpServer,
@@ -25,6 +26,7 @@ import {
   buildTaskManifest,
   workerIntakePath,
 } from '../packages/runtime/src/index.js';
+import type { AgentTaskContext } from '../packages/runtime/src/adapter.js';
 import type { AcpMcpServerOptions, ApprovalProvider } from '../packages/runtime/src/index.js';
 import { completeInspection } from './connections-fixture.js';
 import { body, deferred, form, harness, initialize, toolCall } from './mcp-approval-helpers.js';
@@ -56,14 +58,18 @@ afterEach(async () => {
     vi.useRealTimers();
   }
 });
-function setup(connectionReview?: AcpMcpServerOptions['connectionReview']) {
+function setup(
+  connectionReview?: AcpMcpServerOptions['connectionReview'],
+  relay = new InMemoryRelay(),
+) {
   const root = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), 'mcp-idempotency-'));
   cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const identityOptions = { env: { SEALBRIDGE_DATA_DIR: join(root, 'data') } };
   const owner = generateKeyPair(),
-    remote = generateKeyPair(),
-    relay = new InMemoryRelay();
-  const execute = vi.fn(async (context: { input: Json }) => context.input);
+    remote = generateKeyPair();
+  const execute = vi.fn(
+    async (context: Pick<AgentTaskContext, 'input' | 'reportProgress'>) => context.input,
+  );
   const worker = new WorkerNode({
     protocolPolicy,
     owner: remote,
@@ -239,6 +245,35 @@ describe('MCP send-tool idempotency', () => {
     expect(proposals(f)).toHaveLength(2);
   });
 
+  it('records the connection reply through a separate control receive', async () => {
+    const f = setup({ kind: 'human', review: async () => true });
+    f.start();
+    const relay = f.relay.withRecipient(f.owner);
+    const controlReplies: string[] = [];
+    f.transport.mockReturnValue({
+      ...relay,
+      async receive(did, wait, signal, filter) {
+        const frame = relay.receive(did, wait, signal, filter);
+        if (wait === 0 && frame?.payload.eventType === 'CONNECTION_ACCEPTED')
+          controlReplies.push(frame.payload.taskId);
+        return frame;
+      },
+    });
+
+    const result = await call(f.server, {
+      title: f.args.title,
+      input: f.args.input,
+      inviteToken: f.worker.invite(),
+      taskTimeoutMs: 2500,
+    });
+
+    expect(body(result)).toMatchObject({
+      status: 'SETTLED',
+      connectionRecorded: { peerOwnerDid: f.remote.did },
+    });
+    expect(controlReplies).toEqual([expect.stringMatching(/^conn_/)]);
+  });
+
   it('returns the task result without recording a connection when the reply never arrives', async () => {
     const f = setup({ kind: 'human', review: async () => true });
     f.send.mockImplementation((frame) => {
@@ -326,6 +361,63 @@ describe('MCP send-tool idempotency', () => {
       release.resolve();
     }
   });
+
+  it.each(['same', 'different'] as const)(
+    'settles a later delegation to the %s worker while progress keeps arriving',
+    async (target) => {
+      const f = setup();
+      const other = target === 'same' ? f : setup(undefined, f.relay);
+      f.start();
+      if (other !== f) other.start();
+      const relay = f.relay.withRecipient(f.owner);
+      f.transport.mockReturnValue({
+        ...relay,
+        async receive(did, wait = 0, signal, filter) {
+          const until = performance.now() + wait;
+          for (;;) {
+            signal?.throwIfAborted();
+            const frame = relay.receive(did, 0, signal, filter);
+            if (frame || performance.now() >= until) return frame;
+            await delay(5, undefined, { signal });
+          }
+        },
+      });
+      const progressed = deferred<void>();
+      let streaming = true;
+      let progress = 0;
+      f.execute.mockImplementation(async ({ input, reportProgress }) => {
+        if (input === 'stream') {
+          if (!reportProgress) throw new Error('Progress reporting is unavailable');
+          while (streaming) {
+            await reportProgress({ step: String(++progress) });
+            progressed.resolve();
+            await delay(25);
+          }
+        }
+        return input;
+      });
+      const first = call(f.server, { ...f.args, input: 'stream', taskTimeoutMs: 5000 });
+      try {
+        await Promise.race([
+          progressed.promise,
+          first.then(() => {
+            throw new Error('First delegation completed without streaming progress');
+          }),
+        ]);
+        const next = await call(f.server, {
+          ...f.args,
+          workerDid: other.remote.did,
+          idempotencyKey: 'next',
+          input: 'next',
+          taskTimeoutMs: 1500,
+        });
+        expect(body(next)).toMatchObject({ status: 'SETTLED', deliverable: 'next' });
+      } finally {
+        streaming = false;
+        expect(body(await first)).toMatchObject({ status: 'SETTLED', deliverable: 'stream' });
+      }
+    },
+  );
 
   it('returns one persisted result for concurrent, sequential and restarted calls with one pre-send approval', async () => {
     const f = setup();
