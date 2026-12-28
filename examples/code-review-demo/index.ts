@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mkdtempSync, readFileSync, rmSync, lstatSync } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -9,9 +10,11 @@ import { InMemoryRelay } from '@acp/relay';
 import {
   buildTaskManifest,
   HeldRequestReview,
+  HostBackend,
   RequesterClient,
   WorkerNode,
   WorkerTrustStore,
+  workerIntakePath,
 } from '@acp/runtime';
 import type { BeforeProposeContext, ApprovalProvider, Delivery } from '@acp/runtime';
 import { diff, messages } from './sample.js';
@@ -94,7 +97,7 @@ export async function runCodeReviewDemo(
     const bobAudit = join(root, 'bob.jsonl');
     const task = { title: 'Code review', description: 'Review this diff', input: { diff } };
     const manifest = buildTaskManifest({ ...task, ownerDid: alice.did, workerDid: bob.did });
-    const intake = new WorkerTrustStore(bob, { path: join(root, 'bob-connections.json') });
+    const intake = new WorkerTrustStore(bob, { path: workerIntakePath(bob.did, identityOptions) });
     intake.recordAcceptedInviteTask(
       { peerOwnerDid: alice.did, relayUrl },
       'demo-connection',
@@ -104,7 +107,13 @@ export async function runCodeReviewDemo(
     );
     intake.setConnectionAcceptance(alice.did, 'read-only');
     const sample = { source: 'prewritten-sample', review: m.finding };
+    const workspacePrefix = join(root, 'workspace-');
     const worker = new WorkerNode({
+      executionBackend: new (class extends HostBackend {
+        override prepare() {
+          return mkdtemp(workspacePrefix);
+        }
+      })(),
       owner: bob,
       name: bobName,
       relay,
