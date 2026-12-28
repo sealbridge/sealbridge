@@ -76,6 +76,7 @@ import {
 import { createWakeHook } from './wake-hook.js';
 import { createReceiveHook } from './receive-hook.js';
 import { contactsPath, loadContacts, contactsApproval, addContact } from './contacts.js';
+import { taskSendPrompt } from './send-confirmation.js';
 import { readTaskInputFile } from './task-input.js';
 import { approvalSummary } from './approval-summary.js';
 import { relayAuthOptions, RELAY_AUTH_HELP } from './relay-auth.js';
@@ -126,30 +127,8 @@ async function confirmTaskSend(
   peerName: string | undefined,
 ): Promise<void> {
   await reportWorkerAutomation(action);
-  const recipient = [peerName, action.manifest.worker?.ownerDid]
-    .filter((value) => value !== undefined)
-    .map(literalValue)
-    .join(' ');
-  const summary = [
-    'Recipient / 宛先: ' + recipient,
-    'Title / 題名: ' + literalValue(action.manifest.task.title),
-    'Input, description and output schema / 入力・説明・出力スキーマ: ' +
-      Buffer.byteLength(
-        JSON.stringify({
-          input: action.input,
-          description: action.manifest.task.description,
-          outputSchema: action.manifest.io.outputSchema,
-        }),
-      ) +
-      ' bytes / バイト',
-    'The recipient’s agent and its model provider will read this content.',
-    '相手のエージェントとそのモデル提供者がこの内容を読みます。',
-  ].join('\n');
-  const approved = await confirmDelegation(
-    summary,
-    'Send delegation? / 依頼を送信しますか？ [y/N] ',
-    action.signal,
-  );
+  const { summary, prompt } = taskSendPrompt(action, peerName);
+  const approved = await confirmDelegation(summary, prompt, action.signal);
   if (!approved) throw delegateNotSent();
 }
 

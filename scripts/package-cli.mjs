@@ -3,6 +3,7 @@ import path from 'node:path';
 const root = JSON.parse(await readFile('package.json', 'utf8'));
 const dirs = [
   'cli',
+  'examples/code-review-demo',
   'examples/two-owner-demo',
   ...(await readdir('packages')).map((n) => `packages/${n}`),
 ];

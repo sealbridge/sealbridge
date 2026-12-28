@@ -116,6 +116,7 @@ agent-collab-platform/
 │   └── package.json
 │
 ├── examples/
+│   ├── code-review-demo/              # Solo code review demo with a prewritten reply
 │   └── two-owner-demo/                # MVP end-to-end demo (Owner Alice and Owner Bob)
 │       ├── README.md
 │       ├── alice-policy.json          # Requester owner HITL and authority policy

@@ -81,3 +81,6 @@ jobs:
       - name: Run Security Proof Suite (Red-Team Adversarial Tests)
         run: pnpm test:security-proof
       - run: pnpm acp demo
+      - name: Run the solo code review demo
+        if: matrix.node == 22
+        run: node cli/dist/index.js demo code-review --lang en

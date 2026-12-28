@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@acp/adapters": "workspace:*",
+    "@acp/code-review-demo": "workspace:*",
     "@acp/core": "workspace:*",
     "@acp/ledger": "workspace:*",
     "@acp/relay": "workspace:*",

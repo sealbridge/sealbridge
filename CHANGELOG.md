@@ -4,6 +4,11 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Added
+
+- Run `sealbridge demo code-review` to try a code review on one computer with a prewritten reply and real encryption, signatures, and audit verification.
+- `sealbridge demo code-review` で、前もって書いた見本の回答を使って、暗号化・署名・監査記録の検証を含むコードレビューを 1 人で試せます。
+
 ### Fixed
 
 - Interactive `sealbridge delegate` shows the recipient, title and combined size of the input, description and output schema before asking to send. Previously, both the CLI and MCP sent tasks after the requester declined connection consent. A refusal now cancels the delegation before any task or connection offer is sent. MCP cannot send a one-off task by declining the connection form. For an interactive CLI one-off send, use `--no-connect`. SDK callers supplying `connectionReview` now receive an error with `message` and `code` set to `CONNECTION_CONSENT_REJECTED` and the recipient in `peerOwnerDid` when their reviewer returns `false`. Previously, declining send approval for one recipient could still send the task to other approved recipients. Multi-worker calls now wait for all required send approvals and connection consents. A refusal, approval timeout or expired invitation cancels the batch before sending. To remove a worker-side connection left by an older version, see the [connection guide](docs/connections/invite-and-roles.md).
