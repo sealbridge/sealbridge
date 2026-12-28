@@ -374,7 +374,11 @@ class TaskMailbox {
     }
   }
 }
-function mailboxRelay(relay: RelayTransport, mailbox: TaskMailbox): RelayTransport {
+function mailboxRelay(
+  relay: RelayTransport,
+  mailbox: TaskMailbox,
+  reader: RelayTransport = relay,
+): RelayTransport {
   return {
     ...deliveryPins(relay),
     send: (envelope) => relay.send(envelope),
@@ -384,10 +388,11 @@ function mailboxRelay(relay: RelayTransport, mailbox: TaskMailbox): RelayTranspo
             relay.deliveryStatus!(envelope, signal),
         }
       : {}),
-    ...(relay.acknowledgeDelivery
+    // The shared reader records which envelopes were leased, even when a later task sends on a new transport.
+    ...(reader.acknowledgeDelivery
       ? {
           acknowledgeDelivery: (did: string, id: string, signal?: AbortSignal) =>
-            relay.acknowledgeDelivery!(did, id, signal),
+            reader.acknowledgeDelivery!(did, id, signal),
         }
       : {}),
     receive: (_recipientDid, _waitMs, signal) => mailbox.take(signal),
@@ -511,10 +516,10 @@ class RecipientInbox {
     mailbox.push(envelope);
     return true;
   }
-  attach(taskId: string): TaskMailbox {
+  attach(taskId: string, relay: RelayTransport): RelayTransport {
     if (this.error) throw this.error;
     const existing = this.mailboxes.get(taskId);
-    if (existing) return existing;
+    if (existing) return mailboxRelay(relay, existing, this.relay);
     const mailbox = new TaskMailbox();
     this.mailboxes.set(taskId, mailbox);
     registerRequesterInbox(this.did, this);
@@ -524,7 +529,7 @@ class RecipientInbox {
       this.started = true;
       void this.pump();
     }
-    return mailbox;
+    return mailboxRelay(relay, mailbox, this.relay);
   }
   /** Drop the task mailbox. The shared reader stops dequeuing once none remain. */
   detach(taskId: string): void {
@@ -4781,11 +4786,11 @@ export class RequesterClient {
         stableRelayUrl,
         this.deliveryStarted || this.deliveryService.statusRouter.active,
       );
-    const mailbox = inbox.attach(manifest.taskId);
+    const taskRelay = inbox.attach(manifest.taskId, relay);
     const timeouts = new SessionTimeouts(timeoutOptions, manifest.deadline, bridge.signal);
     const signal = timeouts.signal;
     const wire = new SessionWire(
-      mailboxRelay(relay, mailbox),
+      taskRelay,
       owner,
       peer,
       manifest.taskId,
@@ -4905,7 +4910,7 @@ export class RequesterClient {
           const provider = this.options.connectionReview;
           connectionRouter = new ConnectionRouter({
             owner,
-            relay,
+            relay: taskRelay,
             relayUrl,
             store,
             identityOptions: this.options.identityOptions,

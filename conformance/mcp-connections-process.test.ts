@@ -9,10 +9,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { startLocalRelay } from '../packages/relay/src/index.js';
+import { generateKeyPair, signEnvelope } from '../packages/core/src/index.js';
 import {
   migrateWorkerIdentity,
+  PolicyAutoApprovalProvider,
   resolveStoredIdentity,
   setApplicationAutoAccept,
+  WorkerNode,
   workerIntakePath,
 } from '../packages/runtime/src/index.js';
 import { formatCliError } from '../cli/src/error-messages.js';
@@ -145,6 +148,97 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
   expect(value.structuredContent).toEqual(payload);
   return payload;
 }
+it('acknowledges replies across sequential delegations in one MCP process', async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'mcp-reply-ack-'));
+  roots.push(root);
+  const identityOptions = { env: environment(root) };
+  const requester = await resolveStoredIdentity('requester', identityOptions);
+  const { url, relay, close } = await startLocalRelay();
+  const owner = generateKeyPair();
+  const executed: unknown[] = [];
+  const node = new WorkerNode({
+    owner,
+    relay: url,
+    allowPrivateRelay: true,
+    identityOptions: { env: environment(join(root, 'worker')) },
+    autoAccept: { version: 1, enabled: true, from: 'anyone', work: 'write', limits: {} },
+    checkPeer: () => 'trusted',
+    approvalProvider: new PolicyAutoApprovalProvider(owner),
+    adapter: {
+      id: 'echo',
+      name: 'Echo',
+      skills: [],
+      async executeTask({ input }) {
+        executed.push(input);
+        return input;
+      },
+    },
+  });
+  const listening = node.start();
+  try {
+    const { client } = await mcp(root, url, true);
+    const inviteToken = node.invite();
+    const unrelated = [
+      signEnvelope(
+        {
+          taskId: 'other-task',
+          recipientDid: requester.did,
+          seq: 1,
+          eventType: 'PROGRESS',
+          payload: {},
+        },
+        owner,
+      ),
+      signEnvelope(
+        {
+          taskId: 'worker-task',
+          recipientDid: requester.did,
+          seq: 0,
+          eventType: 'PROPOSE',
+          payload: {},
+        },
+        owner,
+      ),
+      signEnvelope(
+        {
+          taskId: 'other-recipient-task',
+          recipientDid: generateKeyPair().did,
+          seq: 1,
+          eventType: 'PROGRESS',
+          payload: {},
+        },
+        owner,
+      ),
+    ];
+    for (const envelope of unrelated) relay.send(envelope);
+    for (const input of [1, 2, 3]) {
+      const result = await call(client, 'acp_delegate_task', {
+        inviteToken,
+        title: 'Echo',
+        description: 'Echo the input',
+        input,
+      });
+      expect(result).toMatchObject({ status: 'SETTLED', deliverable: input });
+      await expect
+        .poll(() => {
+          const queued = relay.snapshot().queues.find(([did]) => did === requester.did)?.[1] ?? [];
+          return queued.filter(({ payload }) => payload.taskId === result.taskId).length;
+        })
+        .toBe(0);
+    }
+    const queuedIds = relay
+      .snapshot()
+      .queues.flatMap(([, frames]) => frames.map(({ payload }) => payload.envelopeId));
+    expect(queuedIds).toEqual(
+      expect.arrayContaining(unrelated.map(({ payload }) => payload.envelopeId)),
+    );
+    expect(executed).toEqual([1, 2, 3]);
+  } finally {
+    node.stop();
+    await listening;
+    await close();
+  }
+});
 it.each([undefined, 1, 3])(
   'default unmigrated MCP refuses before minting or recording limits; maxUses=%s',
   async (maxUses) => {
