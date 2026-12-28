@@ -182,7 +182,11 @@ import { ConnectionRouter } from './connection-router.js';
 import type { ConnectedEvent } from './connection-router.js';
 import type { ConnectionHumanReviewProvider } from './connection-service.js';
 import { connectionIdFor } from './connection-service.js';
-import { DelegationConsent, DelegationConsentError } from './delegation-consent.js';
+import {
+  DelegationConsent,
+  DelegationConsentError,
+  parseBatchInvite,
+} from './delegation-consent.js';
 import { openConnectionFrame } from './connection-transport.js';
 import type { IdentityStoreOptions } from './key-store.js';
 import { TaskJournal } from './task-journal.js';
@@ -4687,10 +4691,15 @@ export class RequesterClient {
         approvalSignal.throwIfAborted();
         await operation?.authorize(childIndex, evidence);
       } catch (error) {
-        if (consent && error instanceof Error && error.message === 'APPROVAL_REJECTED')
-          consent.group.cancel(new DelegationConsentError('APPROVAL_REJECTED', peer, error));
-        if (consent && Date.parse(manifest.deadline) <= Date.now())
-          consent.group.cancel(new Error('TASK_TIMEOUT'));
+        if (consent && !options.signal?.aborted) {
+          const code = approvalSignal.aborted
+            ? 'APPROVAL_TIMEOUT'
+            : error instanceof Error
+              ? error.message
+              : '';
+          if (code === 'APPROVAL_TIMEOUT' || code === 'APPROVAL_REJECTED')
+            consent.group.cancel(new DelegationConsentError(code, peer, error));
+        }
         if (approvalSignal.aborted)
           throw new Error(options.signal?.aborted ? 'APPROVAL_ABORTED' : 'APPROVAL_TIMEOUT');
         throw error;
@@ -4889,7 +4898,6 @@ export class RequesterClient {
                   const approved = await abortable(provider.review(context), signal);
                   if (approved !== true) throw new Error('APPROVAL_REJECTED');
                 } catch (error) {
-                  if (signal.aborted) consent?.group.cancel(signal.reason);
                   if (error instanceof Error && error.message === 'APPROVAL_REJECTED') {
                     const refusal = new DelegationConsentError(
                       'CONNECTION_CONSENT_REJECTED',
@@ -4899,10 +4907,18 @@ export class RequesterClient {
                     consent?.group.cancel(refusal);
                     throw refusal;
                   }
-                  if (consent && error instanceof DOMException && error.name === 'TimeoutError')
-                    consent.group.cancel(
-                      new DelegationConsentError('CONNECTION_CONSENT_TIMEOUT', peer, error),
+                  if (
+                    (error instanceof DOMException && error.name === 'TimeoutError') ||
+                    (signal.reason instanceof Error && signal.reason.message === 'TASK_TIMEOUT')
+                  ) {
+                    const timeout = new DelegationConsentError(
+                      'CONNECTION_CONSENT_TIMEOUT',
+                      peer,
+                      error,
                     );
+                    consent?.group.cancel(timeout);
+                    throw timeout;
+                  }
                   throw error;
                 }
                 await awaitConsent?.();
@@ -4920,9 +4936,7 @@ export class RequesterClient {
             deferDelivery: true,
             signal,
           });
-          connectionRequest = store
-            .controlSnapshot()
-            .find((r) => r.offer.requestId === request.requestId)?.outbox[0]?.envelope;
+          connectionRequest = request.proposalEnvelope;
         }
       }
       if (consent) {
@@ -4966,6 +4980,9 @@ export class RequesterClient {
           });
       }
       managedChild?.beforeTransmit(manifest, options.input);
+      signal.throwIfAborted();
+      if (connectionRouter && Date.parse(manifest.deadline) <= Date.now())
+        throw new Error('TASK_TIMEOUT');
       await wire.sendEvent('PROPOSE', {
         proposal: signPayload(manifest, owner),
         input: options.input,
@@ -5372,7 +5389,7 @@ export class RequesterClient {
     )
       throw new Error('INVALID_QUORUM_SIZE');
     const resolved = options.workers.map((worker) =>
-      resolveWorkerTarget(worker, this.options.allowPrivateRelay, !!this.options.connectionReview),
+      resolveWorkerTarget(worker, this.options.allowPrivateRelay),
     );
     const canonicalize = canonicalizeDiscoveredWorkers(resolved, {
       relay: this.options.relay,
@@ -5398,13 +5415,17 @@ export class RequesterClient {
         }))
       : undefined;
     const consent =
-      store &&
-      resolved.some(
-        (worker) =>
-          worker.supportsConnectionReview !== false &&
-          store.connectionState(worker.ownerDid ?? worker.workerDid) !== 'connected',
-      )
-        ? new DelegationConsent(count)
+      options.beforePropose ||
+      (store &&
+        resolved.some(
+          (worker) =>
+            worker.supportsConnectionReview !== false &&
+            store.connectionState(worker.ownerDid ?? worker.workerDid) !== 'connected',
+        ))
+        ? new DelegationConsent(count, () => {
+            for (const worker of resolved)
+              resolveWorkerTarget(worker, this.options.allowPrivateRelay);
+          })
         : undefined;
     const controllers = options.workers.map(() => new AbortController());
     const finished = options.workers.map(() => false);
@@ -5601,15 +5622,11 @@ function canonicalInviteToken(token: string | Signed<Invite>): string {
 function resolveWorkerTarget(
   target: DelegateWorkerTarget,
   allowPrivateRelay?: boolean,
-  allowExpired?: boolean,
 ): ResolvedWorkerTarget {
   const workerDid = target.workerDid;
   if (target.inviteToken !== undefined && target.inviteToken !== '') {
     const inviteToken = canonicalInviteToken(target.inviteToken);
-    const invite = parseAndVerifyInviteToken(inviteToken, Date.now(), {
-      allowPrivateRelay,
-      allowExpired,
-    });
+    const invite = parseBatchInvite(inviteToken, allowPrivateRelay);
     const verified = invite.agentCard.payload.agentDid;
     if (verified !== invite.agentDid) throw new Error('WORKER_DID_MISMATCH');
     if (workerDid && workerDid !== verified) throw new Error('WORKER_DID_MISMATCH');

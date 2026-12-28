@@ -160,7 +160,7 @@ export class FixturePort implements ConnectionPersistencePort {
   async recordOutgoing(
     offer: ConnectionOffer,
     consent: Signed<ConnectionConsent>,
-    outbox: ConnectionOutboxEntry,
+    outbox: ConnectionOutboxEntry | undefined,
     now: number,
   ) {
     this.mutate((s) => {
@@ -171,7 +171,7 @@ export class FixturePort implements ConnectionPersistencePort {
         throw new Error('FIXTURE_CONSENT');
       this.record(s, s.outgoing, offer, now);
       s.consents[offer.requestId] = consent;
-      s.outbox[outbox.id] = outbox;
+      if (outbox) s.outbox[outbox.id] = outbox;
     });
   }
   async recordIncoming(offer: ConnectionOffer, now: number) {

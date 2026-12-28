@@ -233,7 +233,7 @@ export class StoredConnectionExchange implements ConnectionPersistencePort {
       r.consent = structuredClone(consent);
       r.consentDigest = digest(consent);
       this.pending(s, r, now);
-      r.outbox = [structuredClone(outbox)];
+      r.outbox = outbox ? [structuredClone(outbox)] : [];
     });
   }
   async recordIncoming(o: ConnectionOffer, now: number) {

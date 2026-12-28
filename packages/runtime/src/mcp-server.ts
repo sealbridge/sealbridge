@@ -60,7 +60,7 @@ import { LiveProtocol } from './protocol-release.js';
 import type { ProtocolReleaseOptions } from './protocol-release.js';
 import type { ConnectionHumanReviewProvider } from './connection-service.js';
 import { RequesterClient } from './session.js';
-import { DelegationConsentError } from './delegation-consent.js';
+import { DelegationConsentError, parseBatchInvite } from './delegation-consent.js';
 import { IdempotencyStore, validateIdempotencyKey } from './idempotency-store.js';
 import type { IdempotencyStoreOptions, IdempotencyOperation } from './idempotency-store.js';
 import { IDEMPOTENCY_TOOLS } from './delivery-records.js';
@@ -785,9 +785,13 @@ export class AcpMcpServer {
             message:
               error.code === 'APPROVAL_REJECTED'
                 ? 'Send approval was declined. No tasks or connection offers were sent.'
-                : error.code === 'CONNECTION_CONSENT_TIMEOUT'
-                  ? 'Connection consent timed out. No tasks or connection offers were sent.'
-                  : 'Connection consent was declined. No tasks or connection offers were sent.',
+                : error.code === 'APPROVAL_TIMEOUT'
+                  ? 'Send approval timed out. No tasks or connection offers were sent.'
+                  : error.code === 'INVITE_EXPIRED'
+                    ? 'A worker invitation expired. No tasks or connection offers were sent.'
+                    : error.code === 'CONNECTION_CONSENT_TIMEOUT'
+                      ? 'Connection consent timed out. No tasks or connection offers were sent.'
+                      : 'Connection consent was declined. No tasks or connection offers were sent.',
           },
           true,
         );
@@ -1158,10 +1162,9 @@ export class AcpMcpServer {
       authRecoveryTimeoutMs: this.options.authRecoveryTimeoutMs,
     });
   }
-  private parseInvite(token: string, allowExpired = false): Invite {
+  private parseInvite(token: string): Invite {
     return parseAndVerifyInviteToken(token, Date.now(), {
       allowPrivateRelay: this.options.allowPrivateRelay,
-      allowExpired,
     });
   }
   /** Reject unlisted workers before any relay dial. */
@@ -1424,10 +1427,7 @@ export class AcpMcpServer {
       if (typeof item.workerDid !== 'string') throw new RpcError(-32602, 'Invalid params');
       const inviteToken = typeof item.inviteToken === 'string' ? item.inviteToken : undefined;
       const invite = inviteToken
-        ? this.parseInvite(
-            inviteToken,
-            !!(this.options.connectionReview || (this.rpc && this.formSupported)),
-          )
+        ? parseBatchInvite(inviteToken, this.options.allowPrivateRelay)
         : undefined;
       this.assertWorker(invite, item.workerDid);
       if (typeof item.relayUrl === 'string') explicitRelays.push(item.relayUrl);
@@ -1452,7 +1452,7 @@ export class AcpMcpServer {
     const request: DelegateMultiOptions = {
       signal,
       idempotencyOperation: operation,
-      beforePropose: await this.beforePropose(workers.length, !!operation),
+      beforePropose: await this.beforePropose(workers.length),
       ...taskTimeouts(args),
       workers,
       mode: args.mode,

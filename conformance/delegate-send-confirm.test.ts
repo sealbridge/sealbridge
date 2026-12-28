@@ -61,6 +61,8 @@ async function delegateInTerminal({
     'Review changes',
     '--input',
     inputJson,
+    '--output-schema',
+    '{"type":"object"}',
     '--task-timeout-ms',
     '8000',
   ];
@@ -205,7 +207,16 @@ it('shows literal recipient and task text, then preserves connection and final v
   expect(result.prompts).toEqual([sendPrompt, connectPrompt, finalPrompt]);
   expect(result.screen).toContain('Recipient / 宛先: "Echo\\u001b[2J"');
   expect(result.screen).toContain('Title / 題名: "Review\\n\\u001b[2J changes"');
-  expect(result.screen).toContain('Input size / 入力サイズ: ' + Buffer.byteLength(inputJson));
+  expect(result.screen).toContain(
+    'Input, description and output schema / 入力・説明・出力スキーマ: ' +
+      Buffer.byteLength(
+        JSON.stringify({
+          input: JSON.parse(inputJson),
+          description: 'Review changes',
+          outputSchema: { type: 'object' },
+        }),
+      ),
+  );
   expect(result.screen).toContain(
     'The recipient’s agent and its model provider will read this content.',
   );

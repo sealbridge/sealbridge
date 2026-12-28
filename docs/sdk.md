@@ -174,8 +174,8 @@ inject an `approvalProvider`; the unflagged policy-auto default is unchanged.
 Approval before sending and final verification remain separate. If
 `connectionReview.review` returns `false`, delegation rejects before sending the
 task or offer. The error has `message` and `code` set to `CONNECTION_CONSENT_REJECTED`
-and a `peerOwnerDid` field. For multi-worker calls requiring connection consent,
-the client gathers the applicable approvals before sending to any recipient.
+and a `peerOwnerDid` field. For multi-worker calls, the client gathers required send approvals and connection
+consents before the first send. A refusal, timeout or expired invitation cancels the batch.
 See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
 
 ## Audit evidence

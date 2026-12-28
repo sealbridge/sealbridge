@@ -145,9 +145,8 @@ Connection records are created during the existing signed connection exchange:
   `delegate` asks about sending before asking for connection consent. When CLI,
   MCP or the SDK asks for connection consent, a refusal stops the delegation before
   the task or offer is sent. MCP returns `CONNECTION_CONSENT_REJECTED` and the peer
-  DID. Multi-worker calls that require connection consent wait for all applicable
-  approvals before sending. A refusal or connection-review timeout cancels the
-  whole call. MCP hosts without connection forms can use the invite task path when
+  DID. Multi-worker calls wait for every required send approval and connection
+  consent. A refusal, approval timeout or expired invitation cancels the whole call. MCP hosts without connection forms can use the invite task path when
   send approval is disabled. For an explicit one-off send, use CLI `--no-connect`.
   Answer any connection prompt separately when using `--auto-approve` or `--auto-accept`.
 

@@ -164,7 +164,7 @@ JSON の metadata・イベントを受け取ります。`now`・`transportFactor
 接続の審査には別の `connectionReview` を使います。`connectionReview.review` が
 `false` を返すと、依頼も接続の申し込みも送らずにエラーになります。`message` と
 `code` は `CONNECTION_CONSENT_REJECTED` で、`peerOwnerDid` に宛先を含みます。
-複数宛先で接続同意が必要な場合は、必要な承認がそろってから送信します。
+複数宛先では、必要な送信承認と接続同意がそろってから送信します。拒否、時間切れ、期限切れの招待があれば全件を中止します。
 [MCP の説明](../README.ja.md)も
 参照してください。
 

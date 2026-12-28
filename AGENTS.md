@@ -436,7 +436,7 @@ DID に基づきます。同じ表示名でも所有者 DID は異なる場合�
 Follow [connections admission](docs/connections/admission.md) and the [Japanese workflow](docs/connections/admission.ja.md).
 Unknown tasks return terminal `PENDING_OWNER_APPROVAL`; do not retry automatically. Do not answer human connection prompts for the owner.
 Import and preview grant no consent. `connections confirm-invite` separately confirms the exact local role/DID and peer owner DID.
-Task approval and durable connection consent are separate; without explicit consent, attach no connection request.
+Task approval and durable connection consent are separate. Declining a required connection prompt cancels the send.
 Connected is indefinite limited. Matching owner-configured automatic rules skip per-task opening; the default is read-only from connected peers. Other work requires inspection and owner opening. See [automatic acceptance](docs/auto-accept.md). The library default inspection provider is unavailable; interactive CLI workers supply display inspection.
 
 The standalone CLI displays validated task manifest, input and capabilities as
@@ -459,7 +459,7 @@ task execution. `requests approve --trust trusted` remains a separate legacy gra
 
 未接続の依頼は終端の保留で、自動再試行しません。人間の接続確認には所有者本人が答えます。
 取り込み・プレビューは同意ではありません。接続の確認時はローカルの役割・DID と相手の所有者 DID を表示します。
-依頼の承認と接続への同意を別に確認し、接続に同意がなければ申し込みを添付しません。
+依頼の承認と接続への同意を別に確認します。必要な接続確認を断ると送信を中止します。
 接続は期限なしの limited です。持ち主の自動受付ルールに合う依頼は毎回の操作なしで実行し、合わない依頼には検査と所有者が開く操作が必要です。ライブラリの既定の検査は利用不可です。対話式 CLI ワーカーは表示による検査を行います。
 
 単体 CLI は検証済みの manifest・入力・能力を、端末制御文字をエスケープした
@@ -762,10 +762,10 @@ C1 の永続化はゲートウェイのプロセス再起動を対象とし、�
 [relay の動作](docs/relay-reliability.ja.md)を参照してください。
 
 Declining an MCP connection form cancels the delegation before sending. When
-a multi-worker call needs connection consent, all applicable approvals precede
-the first send.
-MCP の接続フォームを断ると送信前に中止します。複数宛先の依頼で接続同意が
-必要な場合は、必要な承認がそろってから送信します。
+a multi-worker call requires approvals, it collects them before the first send.
+A refusal, timeout or expired invitation cancels the batch.
+MCP の接続フォームを断ると送信前に中止します。複数宛先の依頼は、必要な送信承認と
+接続同意がそろってから送信します。拒否、時間切れ、期限切れの招待があれば全件を中止します。
 
 The three MCP send tools (`acp_delegate_task`, `acp_delegate_multi`,
 `acp_resubmit_pending_request`) accept optional `idempotencyKey`, an exact Unicode

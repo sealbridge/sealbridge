@@ -133,8 +133,14 @@ async function confirmTaskSend(
   const summary = [
     'Recipient / 宛先: ' + recipient,
     'Title / 題名: ' + literalValue(action.manifest.task.title),
-    'Input size / 入力サイズ: ' +
-      Buffer.byteLength(JSON.stringify(action.input)) +
+    'Input, description and output schema / 入力・説明・出力スキーマ: ' +
+      Buffer.byteLength(
+        JSON.stringify({
+          input: action.input,
+          description: action.manifest.task.description,
+          outputSchema: action.manifest.io.outputSchema,
+        }),
+      ) +
       ' bytes / バイト',
     'The recipient’s agent and its model provider will read this content.',
     '相手のエージェントとそのモデル提供者がこの内容を読みます。',
@@ -514,8 +520,8 @@ export async function networkCommand(
   --max-envelopes-per-sender <n> Queued envelopes per sender and recipient (default: queue size).`
         : (command === 'delegate'
             ? DELEGATE_USAGE +
-              '\nWith stdin and stderr on a terminal, review the recipient, title and input size before sending. Declining either the send or connection prompt cancels delegation. --auto-approve skips send and final verification prompts. A connection prompt still requires your answer. Noninteractive delegation requires --auto-approve.' +
-              '\nstdin と stderr が端末の場合、送信前に宛先・題名・入力サイズを確認します。送信確認か接続確認を断ると依頼を中止します。--auto-approve は送信確認と最終検収を省きます。接続確認には回答が必要です。非対話環境では --auto-approve が必要です。'
+              '\nWith stdin and stderr on a terminal, review the recipient, title and combined size of the input, description and output schema before sending. Declining either the send or connection prompt cancels delegation. --auto-approve skips send and final verification prompts. A connection prompt still requires your answer. Noninteractive delegation requires --auto-approve.' +
+              '\nstdin と stderr が端末の場合、送信前に宛先・題名・入力と説明と出力スキーマを合わせたサイズを確認します。送信確認か接続確認を断ると依頼を中止します。--auto-approve は送信確認と最終検収を省きます。接続確認には回答が必要です。非対話環境では --auto-approve が必要です。'
             : WORKER_USAGE + WORKER_IDENTITY_HELP) +
             '\n\n' +
             TIMEOUT_HELP +

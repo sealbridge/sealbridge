@@ -121,8 +121,8 @@ Control acceptance and ACK state commit before relay acknowledgement. Sync never
 resubmits tasks. Held content expires independently of outgoing consent.
 
 Task approval and connection consent are separate decisions. An interactive CLI or
-MCP form may ask sequentially; without explicit connection consent no request is
-attached. A held task without sender connection consent can initiate an outgoing
+MCP form may ask sequentially. Declining a required connection prompt cancels
+the task before sending. A held task without sender connection consent can initiate an outgoing
 offer when reviewed; local approval cannot infer the remote owner's consent.
 After connection review the requester owner explicitly starts a fresh task (or
 `pending resubmit` with fresh audit/output paths), with new inspection and opening.

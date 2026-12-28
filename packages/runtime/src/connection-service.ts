@@ -102,7 +102,7 @@ export interface ConnectionPersistencePort {
   recordOutgoing(
     offer: ConnectionOffer,
     consent: Signed<ConnectionConsent>,
-    outbox: ConnectionOutboxEntry,
+    outbox: ConnectionOutboxEntry | undefined,
     now: number,
     replacement?: ExpiredConnectionReplacement,
   ): Promise<void>;
@@ -159,6 +159,7 @@ export interface ConnectionServiceOptions {
   id?: () => string;
 }
 export type ConnectionServiceResult = {
+  proposalEnvelope?: SignedEnvelope;
   requestId: string;
   status: 'pending' | 'connected' | 'acknowledged';
   code?: 'PENDING_OWNER_APPROVAL' | 'CONNECTION_DELIVERY_PENDING';
@@ -346,10 +347,11 @@ export class ConnectionService {
       offer.expiresAt,
     );
     if (input.replaceExpired && !invite) throw new Error('CONNECTION_NOT_PENDING');
+    // Proposal-bound consent is durable, but the offer can only travel in PROPOSE.
     await this.options.persistence.recordOutgoing(
       offer,
       consent,
-      outbox,
+      input.deferDelivery ? undefined : outbox,
       this.now(),
       input.replaceExpired,
     );
@@ -357,6 +359,7 @@ export class ConnectionService {
     return {
       requestId: offer.requestId,
       status: 'pending',
+      ...(input.deferDelivery ? { proposalEnvelope: outbox.envelope } : {}),
       ...(!delivered ? { code: 'CONNECTION_DELIVERY_PENDING' } : {}),
     };
   }

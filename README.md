@@ -64,7 +64,7 @@ Connection recording is best-effort: a store failure does not abort accepted wor
 
 Check `connections list` for the peer DID and local alias. Creator acceptance policy is unchanged. Success reports `SETTLED`; verified audits report `VALID`. Without a trust anchor, verification does not detect truncation to an older valid prefix.
 
-In an interactive terminal, `delegate` shows the recipient, task title and input size, then asks before sending. The recipient’s agent and its model provider will read the content. When a connection prompt is needed, it comes after the send prompt. Declining either prompt ends the command without sending the task or a connection offer.
+In an interactive terminal, `delegate` shows the recipient, task title and the combined size of its input, description and output schema, then asks before sending. The recipient’s agent and its model provider will read the content. When a connection prompt is needed, it comes after the send prompt. Declining either prompt ends the command without sending the task or a connection offer.
 
 `--auto-approve` explicitly skips the send and final verification prompts. Answer any connection prompt separately. The worker applies its own execution approval policy. Read the result yourself. `--to` accepts saved invite names, connection names, invite links and DIDs. Old `workerRef` / `peerRef` arguments remain supported. `--invite` selects from the invitation store.
 
@@ -132,7 +132,7 @@ For a source checkout, a common host configuration looks like this (replace the 
 
 On Windows, use paths such as `C:/path/to/node.exe` and `C:/path/to/sealbridge/cli/dist/index.js`. Add `--allow-private-relay` to `args` only when your relay environment requires it. Reload the host, check that `acp_list_invites` sees the imported alias, then send the first task and accept the connection form. Muse/Grok Bot support for registering this stdio server and displaying elicitation forms has not been verified here; check your host's MCP settings. If MCP is unavailable, use the non-interactive CLI flow above. In a TTY, the owner still answers the separate connection prompt.
 
-Declining the connection form cancels the task before it is sent. If `acp_delegate_multi` needs connection consent, all applicable approvals must arrive before any recipient receives the task.
+Declining the connection form cancels the task before it is sent. `acp_delegate_multi` waits for all required send approvals and connection consents. A refusal, timeout, or expired invitation cancels the batch before transmission.
 
 ### Connection troubleshooting
 
