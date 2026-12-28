@@ -26,6 +26,53 @@ function request(path: string, key = recipient, method = 'GET') {
 const path = '/envelopes?waitMs=0&recipient=' + encodeURIComponent(recipient.did);
 
 describe('relay leases (#84)', () => {
+  it('retains batched replies when one reader changes its task filter', async () => {
+    const makeReply = (taskId: string, seq: number) =>
+      signEnvelope(
+        { taskId, recipientDid: recipient.did, seq, eventType: 'PROGRESS', payload: {} },
+        sender,
+      );
+    const frames = [makeReply('batch-a', 1), makeReply('batch-a', 2), makeReply('batch-a', 3)];
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ envelopes: frames }))
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    const client = new HttpRelayClient(origin, fetcher, recipient);
+    client.setRecipientKey(stranger);
+    const filter = {
+      bufferScope: {},
+      role: 'requester' as const,
+      lease: true,
+      taskId: ['batch-a'],
+    };
+
+    expect(await client.receive(recipient.did, 0, undefined, filter)).toEqual(frames[0]);
+    expect(
+      await client.receive(recipient.did, 0, undefined, { ...filter, taskId: 'batch-b' }),
+    ).toBeUndefined();
+    expect(await client.receive(stranger.did, 0, undefined, filter)).toBeUndefined();
+    expect(
+      await client.receive(recipient.did, 0, undefined, { ...filter, lease: false }),
+    ).toBeUndefined();
+    expect(
+      await client.receive(recipient.did, 0, undefined, { ...filter, role: 'worker' }),
+    ).toBeUndefined();
+    expect(
+      await client.receive(recipient.did, 0, undefined, { ...filter, bufferScope: {} }),
+    ).toBeUndefined();
+    expect(
+      await client.receive(recipient.did, 0, undefined, { ...filter, bufferScope: undefined }),
+    ).toBeUndefined();
+    expect(
+      await client.receive(recipient.did, 0, undefined, { ...filter, peek: true }),
+    ).toBeUndefined();
+    const reads = fetcher.mock.calls.length;
+    const expanded = { ...filter, taskId: ['batch-b', 'batch-a'] };
+    expect(await client.receive(recipient.did, 0, undefined, expanded)).toEqual(frames[1]);
+    expect(await client.receive(recipient.did, 0, undefined, expanded)).toEqual(frames[2]);
+    expect(fetcher).toHaveBeenCalledTimes(reads);
+  });
+
   it('redelivers after a crash before ack, retains quotas, and keeps legacy fetch destructive', async () => {
     let now = Date.now();
     const relay = new InMemoryRelay({ now: () => now, maxQueueSize: 1 });

@@ -160,7 +160,7 @@ export async function receiveRelay(
   relay: RelayTransport,
   did: string,
   signal?: AbortSignal,
-  filter?: RelayReceiveFilter,
+  filter?: RelayReceiveFilter | (() => RelayReceiveFilter),
   onStatus?: (status: RelayConnectionStatus) => void,
   onIdle?: () => Promise<SignedEnvelope | undefined>,
 ): Promise<SignedEnvelope> {
@@ -169,7 +169,7 @@ export async function receiveRelay(
     signal?.throwIfAborted();
     try {
       const e = await relay.receive(did, 1000, signal, {
-        ...filter,
+        ...(typeof filter === 'function' ? filter() : filter),
         lease: relay.acknowledgeDelivery !== undefined,
       });
       onStatus?.('connected');
