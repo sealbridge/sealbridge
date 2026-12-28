@@ -14,15 +14,19 @@ import type { Json, KeyPair } from '../packages/core/src/index.js';
 import { InMemoryRelay } from '../packages/relay/src/index.js';
 import {
   AcpMcpServer,
+  HeldRequestReview,
   IdempotencyStore,
   InviteStore,
   PolicyAutoApprovalProvider,
   RequesterClient,
   RequesterPendingStore,
   WorkerNode,
+  WorkerTrustStore,
   buildTaskManifest,
+  workerIntakePath,
 } from '../packages/runtime/src/index.js';
 import type { AcpMcpServerOptions, ApprovalProvider } from '../packages/runtime/src/index.js';
+import { completeInspection } from './connections-fixture.js';
 import { body, deferred, form, harness, initialize, toolCall } from './mcp-approval-helpers.js';
 
 // Pin compatibility to this fixture's clock; idempotency does not test retirement.
@@ -52,7 +56,7 @@ afterEach(async () => {
     vi.useRealTimers();
   }
 });
-function setup() {
+function setup(connectionReview?: AcpMcpServerOptions['connectionReview']) {
   const root = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), 'mcp-idempotency-'));
   cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const identityOptions = { env: { SEALBRIDGE_DATA_DIR: join(root, 'data') } };
@@ -66,6 +70,14 @@ function setup() {
     relay,
     relayUrl: 'https://relay.example',
     identityOptions,
+    ...(connectionReview
+      ? {
+          heldReview: new HeldRequestReview(remote, {
+            ...identityOptions,
+            provider: completeInspection,
+          }),
+        }
+      : {}),
     autoAccept: { version: 1, enabled: true, from: 'anyone', work: 'write', limits: {} },
     checkPeer: () => 'trusted',
     approvalProvider: new PolicyAutoApprovalProvider(remote),
@@ -74,13 +86,14 @@ function setup() {
   const approve = vi.fn(async (request: Parameters<ApprovalProvider['approve']>[0]) =>
     signApproval(request.taskId, request.gate, request.target, owner),
   );
-  const transport = vi.fn(() => relay);
+  const transport = vi.fn<NonNullable<AcpMcpServerOptions['transportFactory']>>(() => relay);
   const options: AcpMcpServerOptions = {
     protocolPolicy,
     owner,
     identityOptions,
     relay: 'https://relay.example',
     transportFactory: transport,
+    connectionReview,
     approvalProvider: { approve },
   };
   const server = new AcpMcpServer(options);
@@ -146,6 +159,174 @@ const proposals = (f: ReturnType<typeof setup>) =>
   f.send.mock.calls.filter(([e]) => e.payload.eventType === 'PROPOSE');
 
 describe('MCP send-tool idempotency', () => {
+  it('receives the first reply while establishing a connection during delegation', async () => {
+    const polling = deferred<void>();
+    const review = vi.fn(async () => {
+      await polling.promise;
+      return true;
+    });
+    const f = setup({ kind: 'human', review });
+    f.start();
+    const relay = f.relay.withRecipient(f.owner);
+    const pending = deferred<void>();
+    let firstPoll = true;
+    f.transport.mockReturnValue({
+      ...relay,
+      receive: async (did, wait, signal, filter) => {
+        if (did !== f.owner.did || (firstPoll && filter?.role !== 'requester'))
+          return relay.receive(did, wait, signal, filter);
+        if (!firstPoll) {
+          await pending.promise;
+          return relay.receive(did, wait, signal, filter);
+        }
+        firstPoll = false;
+        polling.resolve();
+        try {
+          // The relay finishes this poll even if the requester has cancelled it.
+          const frame = await vi.waitFor(() => {
+            const envelope = relay.receive(did, wait, undefined, filter);
+            expect(envelope).toBeDefined();
+            return envelope;
+          });
+          signal?.throwIfAborted();
+          return frame;
+        } finally {
+          pending.resolve();
+        }
+      },
+    });
+    const args = {
+      title: f.args.title,
+      input: f.args.input,
+      idempotencyKey: f.args.idempotencyKey,
+    };
+    const inviteToken = f.worker.invite();
+    const result = await call(f.server, {
+      ...args,
+      inviteToken,
+      taskTimeoutMs: 2500,
+    });
+    expect(review).toHaveBeenCalledOnce();
+    expect(body(result)).toMatchObject({
+      status: 'SETTLED',
+      deliverable: args.input,
+      connectionRecorded: { peerOwnerDid: f.remote.did },
+    });
+    const connection = (owner: KeyPair, peer: KeyPair) =>
+      new WorkerTrustStore(owner, { path: workerIntakePath(owner.did, f.identityOptions) })
+        .listConnections()
+        .find((record) => record.peerOwnerDid === peer.did);
+    const requesterRecord = connection(f.owner, f.remote);
+    expect(requesterRecord).toMatchObject({ state: 'connected', connectionId: expect.any(String) });
+    expect(connection(f.remote, f.owner)).toMatchObject({
+      state: 'connected',
+      connectionId:
+        requesterRecord && 'connectionId' in requesterRecord
+          ? requesterRecord.connectionId
+          : undefined,
+    });
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(proposals(f)).toHaveLength(1);
+
+    const next = await call(f.server, {
+      ...args,
+      inviteToken,
+      idempotencyKey: 'next',
+      taskTimeoutMs: 2500,
+    });
+    expect(body(next)).toMatchObject({ status: 'SETTLED' });
+    expect(review).toHaveBeenCalledOnce();
+    expect(proposals(f)).toHaveLength(2);
+  });
+
+  it('returns the task result without recording a connection when the reply never arrives', async () => {
+    const f = setup({ kind: 'human', review: async () => true });
+    f.send.mockImplementation((frame) => {
+      if (frame.payload.eventType !== 'CONNECTION_ACCEPTED')
+        InMemoryRelay.prototype.send.call(f.relay, frame);
+    });
+    f.start();
+    const result = await call(f.server, {
+      title: f.args.title,
+      input: f.args.input,
+      inviteToken: f.worker.invite(),
+      taskTimeoutMs: 2500,
+    });
+    expect(
+      f.send.mock.calls.some(([frame]) => frame.payload.eventType === 'CONNECTION_ACCEPTED'),
+    ).toBe(true);
+    expect(body(result)).toMatchObject({ status: 'SETTLED', deliverable: f.args.input });
+    expect(body(result)).not.toHaveProperty('connectionRecorded');
+    const requester = new WorkerTrustStore(f.owner, {
+      path: workerIntakePath(f.owner.did, f.identityOptions),
+    });
+    expect(requester.connectionState(f.remote.did)).toBe('pending');
+  });
+
+  it('receives an outstanding result while adding a second delegation', async () => {
+    const review = vi.fn(async () => true);
+    const f = setup({ kind: 'human', review });
+    f.start();
+    const relay = f.relay.withRecipient(f.owner);
+    const delivery = deferred<void>();
+    const release = deferred<void>();
+    let holdDelivery = false;
+    f.transport.mockReturnValue({
+      ...relay,
+      receive: async (did, wait, signal, filter) => {
+        const frame = relay.receive(did, wait, undefined, filter);
+        if (did === f.owner.did && frame?.payload.eventType === 'DELIVER' && holdDelivery) {
+          holdDelivery = false;
+          delivery.resolve();
+          // The relay has dequeued the result. Its response is still in flight.
+          await release.promise;
+        }
+        signal?.throwIfAborted();
+        return frame;
+      },
+    });
+    const args = {
+      title: f.args.title,
+      input: f.args.input,
+      idempotencyKey: f.args.idempotencyKey,
+      inviteToken: f.worker.invite(),
+      taskTimeoutMs: 5000,
+    };
+    const warmup = await call(f.server, { ...args, idempotencyKey: 'warmup' });
+    expect(body(warmup)).toMatchObject({
+      status: 'SETTLED',
+      connectionRecorded: { peerOwnerDid: f.remote.did },
+    });
+    f.send.mockClear();
+    f.execute.mockClear();
+    holdDelivery = true;
+    const first = call(f.server, args);
+    const secondArgs = { ...args, idempotencyKey: 'second', input: { second: true } };
+    try {
+      await Promise.race([
+        delivery.promise,
+        first.then(() => {
+          throw new Error('First delegation completed before DELIVER');
+        }),
+      ]);
+      const second = call(f.server, secondArgs);
+      await vi.waitFor(() => expect(proposals(f)).toHaveLength(2));
+      release.resolve();
+      const firstResponse = await first;
+      expect(body(firstResponse)).toMatchObject({ status: 'SETTLED', deliverable: args.input });
+      expect(body(await second)).toMatchObject({
+        status: 'SETTLED',
+        deliverable: secondArgs.input,
+      });
+      expect((await call(f.server, args)).result).toEqual(firstResponse.result);
+      expect(f.execute).toHaveBeenCalledTimes(2);
+      expect(review).toHaveBeenCalledOnce();
+      expect(proposals(f)).toHaveLength(2);
+    } finally {
+      release.resolve();
+    }
+  });
+
   it('returns one persisted result for concurrent, sequential and restarted calls with one pre-send approval', async () => {
     const f = setup();
     f.start();

@@ -139,6 +139,7 @@ import type {
   RelayAuthRecoveryOptions,
   RelayClientSecurityOptions,
   RelayTransport,
+  RelayReceiveFilter,
   RelayConnectionStatus,
 } from '@acp/relay';
 import type {
@@ -488,7 +489,6 @@ class RecipientInbox {
   }
   setConnections(router: ConnectionRouter): void {
     this.connections = router;
-    this.readAbort?.abort();
   }
   constructor(
     private readonly relay: RelayTransport,
@@ -515,7 +515,6 @@ class RecipientInbox {
     if (existing) return existing;
     const mailbox = new TaskMailbox();
     this.mailboxes.set(taskId, mailbox);
-    if (this.delivery || this.connections) this.readAbort?.abort();
     registerRequesterInbox(this.did, this);
     this.wake?.();
     this.wake = undefined;
@@ -539,7 +538,15 @@ class RecipientInbox {
     if (eventType === 'AUDIT_ENTRY' && seq === 1) return true;
     return false;
   }
+  private taskFilter(): RelayReceiveFilter {
+    if (this.mailboxes.size === 0) return { taskId: this.statusIds() };
+    if (this.connections) return { taskId: [...this.mailboxes.keys()] };
+    return this.delivery
+      ? { role: 'requester', taskId: [...this.mailboxes.keys()] }
+      : { role: 'requester' };
+  }
   private async pump(): Promise<void> {
+    let filter = this.taskFilter();
     for (;;) {
       if (this.mailboxes.size === 0 && this.statusIds().length === 0) {
         await new Promise<void>((resolve) => {
@@ -549,44 +556,40 @@ class RecipientInbox {
           }
           this.wake = resolve;
         });
+        filter = this.taskFilter();
         continue;
       }
       const controller = new AbortController();
       this.readAbort = controller;
       try {
-        const statusIds = this.statusIds();
-        const readStatus = async () =>
-          statusIds.length
+        const readControl = async () => {
+          const taskId = this.statusIds();
+          if (this.mailboxes.size > 0 && this.connections)
+            for (const record of this.connections.options.store.controlSnapshot())
+              if (record.active) taskId.push('conn_' + record.offer.requestId);
+          return taskId.length
             ? await this.relay.receive(this.did, 0, controller.signal, {
-                taskId: statusIds,
+                taskId,
                 lease: this.relay.acknowledgeDelivery !== undefined,
               })
             : undefined;
-        // Read the independent status namespace without a role filter so existing relays
-        // can forward it. Task reads retain bilateral role inference, including self-delegation.
+        };
+        // Use a separate poll for control replies so a stream of task frames
+        // cannot delay recording a connection until after the task settles.
         const envelope =
-          (await readStatus()) ??
+          (await readControl()) ??
           (await receiveRelay(
             this.relay,
             this.did,
             controller.signal,
-            this.mailboxes.size === 0
-              ? { taskId: statusIds }
-              : this.connections
-                ? {
-                    taskId: [
-                      ...this.mailboxes.keys(),
-                      ...this.connections.options.store
-                        .controlSnapshot()
-                        .filter((r) => r.active)
-                        .map((r) => 'conn_' + r.offer.requestId),
-                    ],
-                  }
-                : this.delivery
-                  ? { role: 'requester', taskId: [...this.mailboxes.keys()] }
-                  : { role: 'requester' },
+            () => filter,
             undefined,
-            readStatus,
+            () => {
+              // A changed filter may strand replies buffered under the old filter.
+              // Refresh after an empty poll, when the old response has been drained.
+              if (this.mailboxes.size > 0) filter = this.taskFilter();
+              return readControl();
+            },
           ));
         if (envelope.payload.eventType === 'DELIVERY_STATUS' && this.delivery) {
           try {
@@ -605,7 +608,10 @@ class RecipientInbox {
         }
         this.mailboxes.get(envelope.payload.taskId)?.push(envelope);
       } catch (error) {
-        if (controller.signal.aborted) continue;
+        if (controller.signal.aborted) {
+          filter = this.taskFilter();
+          continue;
+        }
         this.error = relayDiagnostic(error);
         controller.abort(this.error);
         for (const mailbox of this.mailboxes.values()) mailbox.close(this.error);
