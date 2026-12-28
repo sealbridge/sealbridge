@@ -11,6 +11,7 @@ import {
   HttpRelayClient,
   isTransientRelayError,
 } from '../packages/relay/src/index.js';
+import type { RelayTransport } from '../packages/relay/src/index.js';
 import { receiveRelay } from '../packages/runtime/src/session-audit.js';
 
 afterEach(() => {
@@ -113,6 +114,27 @@ describe('relay resilience (#83)', () => {
       expect(receive).toHaveBeenCalledTimes(3);
     },
   );
+  it('refreshes the task filter when a receive returns no reply', async () => {
+    vi.useFakeTimers();
+    const reply = signEnvelope(
+      { taskId: 'later', recipientDid: owner.did, seq: 1, eventType: 'PROGRESS', payload: {} },
+      owner,
+    );
+    let tasks = ['first'];
+    const receive = vi.fn<RelayTransport['receive']>(async (_did, _wait, _signal, filter) => {
+      if (filter?.taskId?.includes(reply.payload.taskId)) return reply;
+      tasks = ['first', 'later'];
+    });
+    const result = receiveRelay({ send() {}, receive }, owner.did, undefined, () => ({
+      role: 'requester',
+      taskId: tasks,
+    }));
+    // Give the second poll time to run without waiting forever if it uses the old filter.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(receive.mock.calls[0]?.[3]?.taskId).toEqual(['first']);
+    expect(receive.mock.calls[1]?.[3]?.taskId).toEqual(['first', 'later']);
+    expect(await result).toEqual(reply);
+  });
   it('aborts backoff promptly', async () => {
     const controller = new AbortController();
     const result = receiveRelay(

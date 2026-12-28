@@ -370,9 +370,11 @@ describe('MCP send-tool idempotency', () => {
       f.start();
       if (other !== f) other.start();
       const relay = f.relay.withRecipient(f.owner);
+      const taskScopes = new Set<object | undefined>();
       f.transport.mockReturnValue({
         ...relay,
         async receive(did, wait = 0, signal, filter) {
+          if (filter?.role === 'requester') taskScopes.add(filter.bufferScope);
           const until = performance.now() + wait;
           for (;;) {
             signal?.throwIfAborted();
@@ -416,6 +418,7 @@ describe('MCP send-tool idempotency', () => {
         streaming = false;
         expect(body(await first)).toMatchObject({ status: 'SETTLED', deliverable: 'stream' });
       }
+      expect([...taskScopes]).toEqual([expect.any(Object)]);
     },
   );
 
