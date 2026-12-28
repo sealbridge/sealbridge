@@ -178,7 +178,7 @@ and a `peerOwnerDid` field. For multi-worker calls, the client gathers required 
 consents before the first send. A refusal, timeout or expired invitation cancels the batch.
 See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
 
-A failed or unanswered webhook or SDK approval cancels the entire batch. SDK
+A failed or unanswered webhook or SDK approval, including context redelegation approval, cancels the entire batch. Throw from `beforePropose` to refuse a send. A return value of `false` does not refuse it. SDK
 errors retain the original exception in `cause`. An offer attached to a task
 travels only with its proposal. If the task ends without delivery, submit it again.
 Connection sync cannot send that offer separately. Implementations of

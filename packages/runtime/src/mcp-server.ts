@@ -787,6 +787,7 @@ export class AcpMcpServer {
                 APPROVAL_REJECTED: 'Send approval was declined.',
                 APPROVAL_TIMEOUT: 'Send approval timed out.',
                 APPROVAL_FAILED: 'Send approval failed.',
+                APPROVAL_REVIEW_TOO_LARGE: 'The approval review was too large.',
                 INVITE_EXPIRED: 'A worker invitation expired.',
                 CONNECTION_CONSENT_TIMEOUT: 'Connection consent timed out.',
                 CONNECTION_CONSENT_REJECTED: 'Connection consent was declined.',

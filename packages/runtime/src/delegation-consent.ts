@@ -2,12 +2,14 @@
 import { parseAndVerifyInviteToken } from '@acp/core';
 
 export class DelegationConsentError extends Error {
+  readonly sent = false;
   constructor(
     readonly code:
       | 'CONNECTION_CONSENT_REJECTED'
       | 'CONNECTION_CONSENT_TIMEOUT'
       | 'APPROVAL_REJECTED'
       | 'APPROVAL_TIMEOUT'
+      | 'APPROVAL_REVIEW_TOO_LARGE'
       | 'APPROVAL_FAILED'
       | 'CONNECTION_CONSENT_FAILED'
       | 'INVITE_EXPIRED',
@@ -34,6 +36,7 @@ export class DelegationConsent {
     this.release = resolve;
   });
   private readonly pending: Set<number>;
+  readonly reviewing = new Map<number, { peer: string; connection: boolean }>();
   error?: Error;
   readonly signal = this.controller.signal;
 
@@ -59,6 +62,15 @@ export class DelegationConsent {
 
   cancel(reason: unknown): void {
     if (this.signal.aborted || this.pending.size === 0) return;
+    if (reason instanceof Error && reason.message === 'TASK_TIMEOUT') {
+      const active = this.reviewing.values().next().value;
+      if (active)
+        reason = new DelegationConsentError(
+          active.connection ? 'CONNECTION_CONSENT_TIMEOUT' : 'APPROVAL_TIMEOUT',
+          active.peer,
+          reason,
+        );
+    }
     if (reason instanceof Error) this.error = reason;
     this.controller.abort(reason);
     this.release();

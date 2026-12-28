@@ -168,7 +168,7 @@ JSON の metadata・イベントを受け取ります。`now`・`transportFactor
 [MCP の説明](../README.ja.md)も
 参照してください。
 
-webhook や SDK の承認処理が失敗または時間切れになると全件を中止します。SDK エラーの
+webhook や SDK の承認処理（コンテキスト再委任を含む）が失敗または時間切れになると全件を中止します。`beforePropose` で送信を断るには例外を投げます。`false` を返しても送信されます。SDK エラーの
 `cause` で元の例外を確認できます。依頼に添付する接続申し込みは依頼と一緒にだけ届きます。
 未配達で終了した場合は依頼を送り直してください。接続同期で申し込みだけを送ることはできません。
 `ConnectionPersistencePort.recordOutgoing` の実装は、依頼に添付する場合に outbox 引数の

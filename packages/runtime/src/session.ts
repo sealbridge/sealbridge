@@ -4627,9 +4627,52 @@ export class RequesterClient {
       inputDigest: digest(options.input),
       workerOwnerDid: peer,
     });
+    const reviewConsent = async <T>(
+      connection: boolean,
+      signal: AbortSignal,
+      review: () => Promise<T>,
+    ) => {
+      if (consent) consent.group.reviewing.set(consent.index, { peer, connection });
+      try {
+        return await review();
+      } catch (error) {
+        if (options.signal?.aborted) {
+          if (!connection && !approvalMode) throw new Error('APPROVAL_ABORTED', { cause: error });
+          throw error;
+        }
+        const detail = error instanceof Error ? error.message : '';
+        const timedOut =
+          signal.aborted ||
+          (error instanceof Error && error.name === 'TimeoutError') ||
+          detail === 'APPROVAL_TIMEOUT';
+        const code = connection
+          ? timedOut
+            ? 'CONNECTION_CONSENT_TIMEOUT'
+            : detail === 'APPROVAL_REJECTED'
+              ? 'CONNECTION_CONSENT_REJECTED'
+              : undefined
+          : timedOut
+            ? 'APPROVAL_TIMEOUT'
+            : detail === 'APPROVAL_REJECTED'
+              ? 'APPROVAL_REJECTED'
+              : detail === 'APPROVAL_REVIEW_TOO_LARGE'
+                ? 'APPROVAL_REVIEW_TOO_LARGE'
+                : undefined;
+        if (!consent && (approvalMode || !code)) throw error;
+        const failure = new DelegationConsentError(
+          code ?? (connection ? 'CONNECTION_CONSENT_FAILED' : 'APPROVAL_FAILED'),
+          peer,
+          error,
+        );
+        consent?.group.cancel(failure);
+        throw failure;
+      } finally {
+        if (consent) consent.group.reviewing.delete(consent.index);
+      }
+    };
+
     let contextProposalApproval: ApprovalReceipt | undefined;
     if (approvalMode) {
-      requireOwnerDecision(this.approvalProvider);
       const target = proposalTarget(),
         started = Date.now();
       const approvalSignal = AbortSignal.any([
@@ -4647,34 +4690,38 @@ export class RequesterClient {
         ),
         ...(options.signal ? [options.signal] : []),
       ]);
-      contextProposalApproval = await abortable(
-        this.approvalProvider.approve({
-          taskId: manifest.taskId,
-          gate: 'contract_acceptance',
-          target: structuredClone(target),
-          details: { manifest: structuredClone(manifest), input: structuredClone(options.input) },
-          signal: approvalSignal,
-          deadline: manifest.deadline,
-        }),
-        approvalSignal,
-      );
-      assertFreshDecision(contextProposalApproval, started);
-      this.contextApprovals.require(
-        manifest.taskId,
-        'contract_acceptance',
-        target,
-        contextProposalApproval,
-      );
+      await reviewConsent(false, approvalSignal, async () => {
+        requireOwnerDecision(this.approvalProvider);
+        contextProposalApproval = await abortable(
+          this.approvalProvider.approve({
+            taskId: manifest.taskId,
+            gate: 'contract_acceptance',
+            target: structuredClone(target),
+            details: { manifest: structuredClone(manifest), input: structuredClone(options.input) },
+            signal: approvalSignal,
+            deadline: manifest.deadline,
+          }),
+          approvalSignal,
+        );
+        assertFreshDecision(contextProposalApproval, started);
+        this.contextApprovals.require(
+          manifest.taskId,
+          'contract_acceptance',
+          target,
+          contextProposalApproval,
+        );
+      });
       validateContextGrantUse(manifest, options.input, (this.options.now ?? Date.now)());
     }
-    if (options.beforePropose) {
+    const beforePropose = options.beforePropose;
+    if (beforePropose) {
       const approvalSignal = AbortSignal.any([
         AbortSignal.timeout(Math.max(0, Date.parse(manifest.deadline) - Date.now())),
         ...(options.signal ? [options.signal] : []),
       ]);
-      try {
+      await reviewConsent(false, approvalSignal, async () => {
         const evidence = await abortable(
-          options.beforePropose({
+          beforePropose({
             manifest: freezeApprovalAction(manifest),
             input: freezeApprovalAction(options.input),
             ...(workerAutomation ? { workerAutomation } : {}),
@@ -4690,23 +4737,7 @@ export class RequesterClient {
         );
         approvalSignal.throwIfAborted();
         await operation?.authorize(childIndex, evidence);
-      } catch (error) {
-        if (options.signal?.aborted) throw new Error('APPROVAL_ABORTED', { cause: error });
-        const code =
-          approvalSignal.aborted ||
-          (error instanceof Error &&
-            (error.name === 'TimeoutError' || error.message === 'APPROVAL_TIMEOUT'))
-            ? 'APPROVAL_TIMEOUT'
-            : error instanceof Error && error.message === 'APPROVAL_REJECTED'
-              ? 'APPROVAL_REJECTED'
-              : undefined;
-        if (code || consent) {
-          const failure = new DelegationConsentError(code ?? 'APPROVAL_FAILED', peer, error);
-          consent?.group.cancel(failure);
-          throw failure;
-        }
-        throw error;
-      }
+      });
       if (invite)
         parseAndVerifyInviteToken(options.to, Date.now(), {
           allowPrivateRelay: this.options.allowPrivateRelay,
@@ -4897,43 +4928,10 @@ export class RequesterClient {
             humanReview: {
               kind: 'human',
               review: async (context) => {
-                try {
+                await reviewConsent(true, signal, async () => {
                   const approved = await abortable(provider.review(context), signal);
                   if (approved !== true) throw new Error('APPROVAL_REJECTED');
-                } catch (error) {
-                  if (options.signal?.aborted) throw error;
-                  if (error instanceof Error && error.message === 'APPROVAL_REJECTED') {
-                    const refusal = new DelegationConsentError(
-                      'CONNECTION_CONSENT_REJECTED',
-                      peer,
-                      error,
-                    );
-                    consent?.group.cancel(refusal);
-                    throw refusal;
-                  }
-                  if (
-                    (error instanceof DOMException && error.name === 'TimeoutError') ||
-                    (signal.reason instanceof Error && signal.reason.message === 'TASK_TIMEOUT')
-                  ) {
-                    const timeout = new DelegationConsentError(
-                      'CONNECTION_CONSENT_TIMEOUT',
-                      peer,
-                      error,
-                    );
-                    consent?.group.cancel(timeout);
-                    throw timeout;
-                  }
-                  if (consent && !signal.aborted) {
-                    const failure = new DelegationConsentError(
-                      'CONNECTION_CONSENT_FAILED',
-                      peer,
-                      error,
-                    );
-                    consent.group.cancel(failure);
-                    throw failure;
-                  }
-                  throw error;
-                }
+                });
                 await awaitConsent?.();
                 return true;
               },
@@ -5429,6 +5427,7 @@ export class RequesterClient {
       : undefined;
     const consent =
       options.beforePropose ||
+      options.contextGrant?.deliveryMode === 'approval_redelegation' ||
       (store &&
         resolved.some(
           (worker) =>

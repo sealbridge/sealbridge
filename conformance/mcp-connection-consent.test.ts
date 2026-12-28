@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
-import { digest } from '../packages/core/src/index.js';
+import { digest, signApproval } from '../packages/core/src/index.js';
 import { connectionIdFor } from '../packages/runtime/src/connection-service.js';
 import {
   RequesterClient,
@@ -102,6 +102,132 @@ const approve = (key: 'connect' | 'approved') => ({
   result: { action: 'accept', content: { [key]: true } },
 });
 
+it.each([0, 1])(
+  'reports the unanswered send review at the task deadline for position %s',
+  async (index) => {
+    const test = setup(true, true);
+    try {
+      await initialize(test.h, { elicitation: { form: {} } });
+      test.request({ taskTimeoutMs: 500 });
+      const first = await form(test.h);
+      if (index) test.reply(first, approve('approved'));
+      const pending = index
+        ? await test.h.next(
+            (m) => m.id !== first.id && m.params?.requestedSchema?.required?.includes('approved'),
+          )
+        : first;
+      const peer = test.fixtures.find(({ owner }) => pending.params.message.includes(owner.did))!;
+      expect(body(await test.result())).toMatchObject({
+        error: 'APPROVAL_TIMEOUT',
+        peerOwnerDid: peer.owner.did,
+        sent: false,
+      });
+      expectUnsent(test);
+    } finally {
+      await test.close();
+    }
+  },
+);
+
+it.each([0, 1])('keeps the oversized-review code for batch recipient %s', async (index) => {
+  const test = setup(true, true);
+  try {
+    await initialize(test.h, { elicitation: { form: {} } });
+    test.request({
+      input: { text: 'x'.repeat(70000) },
+      workers: [test.fixtures[index], test.fixtures[1 - index]].map((f) => ({
+        workerDid: f.owner.did,
+        inviteToken: f.worker.invite(),
+      })),
+    });
+    expect(body(await test.result())).toMatchObject({
+      error: 'APPROVAL_REVIEW_TOO_LARGE',
+      sent: false,
+      peerOwnerDid: expect.any(String),
+    });
+    expectUnsent(test);
+  } finally {
+    await test.close();
+  }
+});
+
+it('cancels the batch when the caller cancels an open send review', async () => {
+  const test = setup(true, true);
+  try {
+    await initialize(test.h, { elicitation: { form: {} } });
+    test.request();
+    await form(test.h);
+    test.h.send({
+      jsonrpc: '2.0',
+      method: 'notifications/cancelled',
+      params: { requestId: 'delegate' },
+    });
+    expect(body(await test.result()).error).toMatch(/ABORT|CANCEL/i);
+    expectUnsent(test);
+  } finally {
+    await test.close();
+  }
+});
+
+it.each(
+  [0, 1].flatMap((index) => ['reject', 'throw', 'timeout'].map((mode) => [index, mode] as const)),
+)('cancels context proposal approval for peer %s on %s', async (index, mode) => {
+  const test = setup(false, true);
+  const peer = test.fixtures[index].owner.did;
+  const client = new RequesterClient({
+    owner: test.first.requester,
+    relay: test.first.relay,
+    identityOptions: test.first.identityOptions,
+    approvalProvider: {
+      kind: 'human',
+      ownerDecision: true,
+      async approve(request) {
+        const target = request.target as { workerOwnerDid: string };
+        if (target.workerOwnerDid === peer) {
+          if (mode === 'throw') throw new Error('Review unavailable');
+          if (mode === 'timeout') return new Promise(() => {});
+        }
+        return signApproval(
+          request.taskId,
+          request.gate,
+          request.target,
+          test.first.requester,
+          target.workerOwnerDid === peer ? 'REJECTED' : 'APPROVED',
+        );
+      },
+    },
+  });
+  try {
+    await expect(
+      client.delegateMulti({
+        ...test.first.task,
+        input: { x: 1 },
+        mode: 'quorum',
+        quorumSize: 2,
+        taskTimeoutMs: 500,
+        contextGrant: {
+          deliveryMode: 'approval_redelegation',
+          selectors: ['one'],
+          fieldsAllowed: ['x'],
+          fieldsDenied: ['private'],
+          angle: 'Review',
+        },
+        workers: test.fixtures.map((f) => ({
+          workerDid: f.owner.did,
+          inviteToken: f.worker.invite(),
+        })),
+      }),
+    ).rejects.toMatchObject({
+      peerOwnerDid: peer,
+      code: mode === 'timeout' ? 'APPROVAL_TIMEOUT' : expect.stringMatching(/^APPROVAL_/),
+      sent: false,
+    });
+    expectUnsent(test);
+  } finally {
+    await test.close();
+  }
+});
+
 it.each(['send', 'connection'])('cancels the SDK batch when %s review throws', async (stage) => {
   const test = setup(false, true);
   const failed = test.fixtures[1].owner.did;
@@ -150,7 +276,7 @@ it.each(['send', 'connection'])('cancels the SDK batch when %s review throws', a
   }
 });
 
-it.each(['disconnect', 'timeout'])(
+it.each(['disconnect', 'timeout', 'body timeout'])(
   'sends nothing when a loopback approval webhook ends in %s',
   async (mode) => {
     let calls = 0;
@@ -158,6 +284,7 @@ it.each(['disconnect', 'timeout'])(
       request.resume();
       if (++calls === 1) response.end('{"approved":true}');
       else if (mode === 'disconnect') request.socket.destroy();
+      else if (mode === 'body timeout') response.write('{"approved":');
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
@@ -170,7 +297,7 @@ it.each(['disconnect', 'timeout'])(
       expect(calls).toBe(2);
       expectUnsent(test);
       expect(result).toMatchObject({
-        error: mode === 'timeout' ? 'APPROVAL_TIMEOUT' : 'APPROVAL_FAILED',
+        error: mode !== 'disconnect' ? 'APPROVAL_TIMEOUT' : 'APPROVAL_FAILED',
         sent: false,
         peerOwnerDid: expect.any(String),
       });
@@ -476,7 +603,12 @@ it.each(['approve', 'one decline', 'both decline', 'timeout', 'deadline', 'cance
       } else {
         expect(response.result.isError).toBe(true);
         expectUnsent(test);
-        if (decisions === 'deadline') expect(body(response).error).toMatch(/TIMEOUT/);
+        if (decisions === 'deadline')
+          expect(body(response)).toMatchObject({
+            error: 'CONNECTION_CONSENT_TIMEOUT',
+            peerOwnerDid: declined.owner.did,
+            sent: false,
+          });
         else if (decisions !== 'cancel call')
           expect(body(response)).toMatchObject({
             error:
