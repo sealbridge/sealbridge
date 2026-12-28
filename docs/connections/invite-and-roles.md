@@ -141,12 +141,14 @@ Connection records are created during the existing signed connection exchange:
 - The first delegate over an invite can carry the same offer after the existing
   separate connection-consent prompt. Its creator records the connection when
   the validated task redeems the invite, and the requester records the reverse
-  connection when it consumes the signed connection acceptance. Declining that
-  prompt, or using MCP without a connection-review channel, still permits the old
-  invite task path but does not invent requester-side connection consent.
+  connection when it consumes the signed connection acceptance. In an interactive
+  terminal, CLI `delegate` asks about sending before asking for connection consent.
+  Declining either CLI prompt ends the command before sending a task or an offer.
+  Using MCP without a connection-review channel still permits the old invite task
+  path but does not invent requester-side connection consent.
   `--auto-approve` and `--auto-accept` do not answer the connection prompt.
 
-Non-interactive CLI `delegate --to` / `--invite` treats an explicit send to an invite peer as connection consent. Only after verifying a signed task ACCEPT matching the invite owner/agent DIDs does it record the importer connection. Read and write acceptance remain `off`; use `connections allow <connection-name>` with the name shown in the recording notice or `connections list` to opt in. The connection uses the name saved with `accept --alias`, or a name derived from the peer display name when no explicit saved alias exists. The notice and `connections list` show the actual name. If another DID already uses the saved alias, a derived name is used and the notice/JSON explains the collision. `--no-connect` skips recording for one-off sends. TTY prompts and MCP elicitation are unchanged. Unreachable peers, DID mismatches and `CONNECTION_TARGET_CONFLICT` create no record. Repeats preserve existing records, aliases and allow settings. Recording emits a bilingual stderr notice and JSON `connectionRecorded: {peerOwnerDid, message}`. `accept` alone remains local import only.
+Non-interactive CLI `delegate --to` / `--invite` treats an explicit send to an invite peer as connection consent. Only after verifying a signed task ACCEPT matching the invite owner/agent DIDs does it record the importer connection. Read and write acceptance remain `off`; use `connections allow <connection-name>` with the name shown in the recording notice or `connections list` to opt in. The connection uses the name saved with `accept --alias`, or a name derived from the peer display name when no explicit saved alias exists. The notice and `connections list` show the actual name. If another DID already uses the saved alias, a derived name is used and the notice/JSON explains the collision. `--no-connect` skips recording for one-off sends. Unreachable peers, DID mismatches and `CONNECTION_TARGET_CONFLICT` create no record. Repeats preserve existing records, aliases and allow settings. Recording emits a bilingual stderr notice and JSON `connectionRecorded: {peerOwnerDid, message}`. `accept` alone remains local import only.
 
 Connection recording is best-effort: a store failure does not abort accepted work. Bilingual stderr and JSON `connectionRecordWarning` with code `CONNECTION_RECORD_FAILED` advise re-running delegate or using TTY/MCP confirmation to record it. No `connectionRecorded` is emitted on failure. Successful notices use the local alias/name when available (JSON retains the DID). Redirecting only stderr also makes the CLI non-interactive; stdin and stderr must both be TTYs.
 

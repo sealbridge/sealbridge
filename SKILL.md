@@ -710,12 +710,14 @@ Hosts authorize review and manage acknowledgements and cleanup; see the [library
   explicit `work: write` setting. Never enable that setting on the owner's behalf.
   Signed automatic decisions include rule provenance; human decisions remain
   separate. Outside the rule, retain inspection and explicit owner opening.
-  Requester send/final verification and budget-increase approvals remain unchanged.
+  Interactive CLI `delegate` asks before sending and stops if the owner declines
+  the send or connection prompt. `--auto-approve` skips send and final verification.
   Never answer an interactive owner prompt without their decision. See
   [automatic acceptance](docs/auto-accept.md).
   既定は接続済みの相手から読むだけの自動受付です。書き換え・コマンドの自動受付は
   持ち主が明示的に選んだ場合だけです。モデルが代わりにオンにしてはいけません。
-  依頼側の送信・最終検収と予算増額の承認は維持し、人のプロンプトには本人が答えます。
+  対話端末の `delegate` は送信前に確認し、送信確認か接続確認を断ると中止します。
+  `--auto-approve` は送信確認と最終検収を省きます。人のプロンプトには本人が答えます。
 - Blind Relay session payloads are encrypted to the recipient `did:key`.
   Routing metadata stays visible. Use HTTPS between machines and exclude
   secrets from task inputs, descriptions, and deliverables. 中継器は

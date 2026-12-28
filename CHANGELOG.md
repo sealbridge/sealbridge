@@ -4,6 +4,11 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Fixed
+
+- Interactive `sealbridge delegate` shows the recipient, title and input size before asking to send. Declining either the send or connection prompt stops the delegation before it sends a task or connection offer. Previously, answering N to the connection prompt still sent the task.
+- 対話端末の `sealbridge delegate` は宛先・題名・入力サイズを表示してから送信を確認します。送信確認か接続確認を断ると、依頼も接続の申し込みも送信せずに終了します。以前は接続確認に N と答えても依頼が送られていました。
+
 ## [0.10.5] - 2026-12-26
 
 ### Security

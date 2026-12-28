@@ -17,6 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { inviteShareCommand } from './invite-share.js';
 import { connectionHumanReview } from './connections.js';
+import { createInterface } from 'node:readline';
 import { connectionTarget, connectionAcceptanceWarning } from '@acp/runtime';
 import { publicSettingsFlags, publicProfileSummary } from './public-settings.js';
 import type { KeyPair, Schema } from '@acp/core';
@@ -88,6 +89,64 @@ const reportWorkerAutomation: NonNullable<DelegateOptions['beforePropose']> = as
   if (workerAutomation)
     console.error(workerAutomation.notice + '\n' + literalJson(workerAutomation.policy));
 };
+const delegateNotSent = () => new Error('Delegation not sent. 依頼は送信されませんでした。');
+
+function confirmDelegation(
+  summary: string,
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const input = process.stdin;
+  const output = process.stderr;
+  if (input.readableEnded || input.destroyed || signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const terminal = createInterface({ input, output, terminal: true });
+    const close = () => terminal.close();
+    signal?.addEventListener('abort', close, { once: true });
+    process.once('SIGINT', close);
+    terminal.once('SIGINT', close);
+    let answered = false;
+    terminal.once('close', () => {
+      signal?.removeEventListener('abort', close);
+      process.removeListener('SIGINT', close);
+      if (!answered) output.write('\n');
+      resolve(false);
+    });
+    output.write(summary + '\n');
+    terminal.question(prompt, (answer) => {
+      answered = true;
+      resolve(answer.trim().toLowerCase() === 'y');
+      close();
+    });
+  });
+}
+
+async function confirmTaskSend(
+  action: Parameters<typeof reportWorkerAutomation>[0],
+  peerName: string | undefined,
+): Promise<void> {
+  await reportWorkerAutomation(action);
+  const recipient = [peerName, action.manifest.worker?.ownerDid]
+    .filter((value) => value !== undefined)
+    .map(literalValue)
+    .join(' ');
+  const summary = [
+    'Recipient / 宛先: ' + recipient,
+    'Title / 題名: ' + literalValue(action.manifest.task.title),
+    'Input size / 入力サイズ: ' +
+      Buffer.byteLength(JSON.stringify(action.input)) +
+      ' bytes / バイト',
+    'The recipient’s agent and its model provider will read this content.',
+    '相手のエージェントとそのモデル提供者がこの内容を読みます。',
+  ].join('\n');
+  const approved = await confirmDelegation(
+    summary,
+    'Send delegation? / 依頼を送信しますか？ [y/N] ',
+    action.signal,
+  );
+  if (!approved) throw delegateNotSent();
+}
+
 const LLM_ADAPTERS = new Set(['claude', 'codex', 'openai']);
 // One stdin answer must decide only the task/gate currently displayed.
 let approvalQueue: Promise<unknown> = Promise.resolve();
@@ -455,7 +514,8 @@ export async function networkCommand(
   --max-envelopes-per-sender <n> Queued envelopes per sender and recipient (default: queue size).`
         : (command === 'delegate'
             ? DELEGATE_USAGE +
-              '\nNoninteractive delegation requires --auto-approve before sending (stdin/stderr must otherwise be TTY). 非対話環境は --auto-approve が必要です。'
+              '\nWith stdin and stderr on a terminal, review the recipient, title and input size before sending. Declining either the send or connection prompt cancels delegation. --auto-approve skips send and final verification prompts. A connection prompt still requires your answer. Noninteractive delegation requires --auto-approve.' +
+              '\nstdin と stderr が端末の場合、送信前に宛先・題名・入力サイズを確認します。送信確認か接続確認を断ると依頼を中止します。--auto-approve は送信確認と最終検収を省きます。接続確認には回答が必要です。非対話環境では --auto-approve が必要です。'
             : WORKER_USAGE + WORKER_IDENTITY_HELP) +
             '\n\n' +
             TIMEOUT_HELP +
@@ -1169,7 +1229,8 @@ export async function networkCommand(
       ? (application.pendingRequest.to ?? '')
       : text(f, 'to', f.has('--discover') || f.has('--task-type') ? '' : undefined);
     if (f.has('--save-contact')) text(f, 'to');
-    if (!automatic && (!process.stdin.isTTY || !process.stderr.isTTY))
+    const interactive = !!(process.stdin.isTTY && process.stderr.isTTY);
+    if (!automatic && !interactive)
       throw new Error(
         'APPROVAL_REQUIRED: delegate requires stdin/stderr TTY or --auto-approve before sending. 非対話環境では送信前に --auto-approve を明示してください。',
       );
@@ -1239,11 +1300,21 @@ export async function networkCommand(
       protocolPeers: new ProtocolPeerStore(key, application.identityOptions),
       connectionReview: f.has('--no-connect')
         ? undefined
-        : connectionHumanReview(application.connectionReview),
+        : connectionHumanReview(
+            interactive
+              ? async (summary) => {
+                  const approved = application.connectionReview
+                    ? await application.connectionReview(summary)
+                    : await confirmDelegation(summary, 'Confirm owner decision [y/N]? ');
+                  if (!approved) throw delegateNotSent();
+                  return true;
+                }
+              : application.connectionReview,
+          ),
       connectAcceptedInvite:
         !f.has('--no-connect') &&
         !application.connectionReview &&
-        (!process.stdin.isTTY || !process.stderr.isTTY) &&
+        !interactive &&
         !application.pendingRequest,
       onConnectionRecordWarning: (warning) => {
         connectionRecordWarning = warning;
@@ -1317,7 +1388,14 @@ export async function networkCommand(
         outputSchema,
         ...application.pendingRequest,
         ...(f.has('--require-isolated-execution') ? { requireIsolatedExecution: true } : {}),
-        beforePropose: reportWorkerAutomation,
+        beforePropose:
+          interactive && !f.has('--auto-approve')
+            ? (action) =>
+                confirmTaskSend(
+                  action,
+                  connection?.connection.peerDisplayName ?? invite?.agentCard.payload.name,
+                )
+            : reportWorkerAutomation,
         to,
         ...(workerRef ? { workerRef } : {}),
         ...Object.fromEntries(
