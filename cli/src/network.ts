@@ -91,34 +91,34 @@ const reportWorkerAutomation: NonNullable<DelegateOptions['beforePropose']> = as
 };
 const delegateNotSent = () => new Error('Delegation not sent. 依頼は送信されませんでした。');
 
-function confirmDelegation(
+async function confirmDelegation(
   summary: string,
   prompt: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
   const input = process.stdin;
   const output = process.stderr;
-  if (input.readableEnded || input.destroyed || signal?.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const terminal = createInterface({ input, output, terminal: true });
-    const close = () => terminal.close();
-    signal?.addEventListener('abort', close, { once: true });
-    process.once('SIGINT', close);
-    terminal.once('SIGINT', close);
-    let answered = false;
-    terminal.once('close', () => {
-      signal?.removeEventListener('abort', close);
-      process.removeListener('SIGINT', close);
-      if (!answered) output.write('\n');
-      resolve(false);
+  if (input.readableEnded || input.destroyed || signal?.aborted) return false;
+  const terminal = createInterface({ input, output, terminal: true });
+  let cancel!: () => void;
+  try {
+    const answer = await new Promise<string | undefined>((resolve) => {
+      cancel = () => resolve(undefined);
+      signal?.addEventListener('abort', cancel, { once: true });
+      process.once('SIGINT', cancel);
+      terminal.once('SIGINT', cancel);
+      terminal.once('close', cancel);
+      output.write(summary + '\n');
+      terminal.question(prompt, resolve);
     });
-    output.write(summary + '\n');
-    terminal.question(prompt, (answer) => {
-      answered = true;
-      resolve(answer.trim().toLowerCase() === 'y');
-      close();
-    });
-  });
+    if (answer === undefined) output.write('\n');
+    return answer?.trim().toLowerCase() === 'y';
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    process.removeListener('SIGINT', cancel);
+    // Closing inside readline's callback can leave piped stdin active on Unix.
+    terminal.close();
+  }
 }
 
 async function confirmTaskSend(
