@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { InMemoryRelay } from '../../packages/relay/dist/index.js';
 import { isEncryptedEnvelopePayload } from '../../packages/core/dist/index.js';
 
@@ -20,8 +21,16 @@ registerHooks({
 });
 
 let demoRoot;
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+function pathString(path) {
+  if (typeof path === 'string') return path;
+  if (Buffer.isBuffer(path)) return utf8.decode(path);
+  if (path instanceof URL) return fileURLToPath(path);
+  throw new TypeError('Unsupported filesystem path');
+}
+
 function inside(parent, path) {
-  const child = relative(parent, path);
+  const child = relative(parent, pathString(path));
   return !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep);
 }
 
@@ -29,19 +38,30 @@ const makeTemp = fs.mkdtempSync;
 fs.mkdtempSync = (prefix, ...args) => {
   assert(!demoRoot);
   assert(inside(join(root, 'temp'), prefix));
-  assert(basename(prefix).startsWith('sealbridge-code-review-demo-'));
+  assert(basename(pathString(prefix)).startsWith('sealbridge-code-review-demo-'));
   demoRoot = makeTemp(prefix, ...args);
+  if (mode === 'guard-paths') {
+    const sentinel = join(root, 'home', 'identity-sentinel');
+    for (const path of [sentinel, Buffer.from(sentinel), pathToFileURL(sentinel)]) {
+      assert.throws(() => fs.writeFileSync(path, 'overwritten'), /Write outside demo directory/);
+      assert.throws(() => fs.rmSync(path), /Write outside demo directory/);
+    }
+    assert.throws(() => fs.rmSync({ toString: () => sentinel }), /Unsupported filesystem path/);
+    console.error('Blocked outside writes and removals for string, Buffer, and file URL paths');
+  }
   return demoRoot;
 };
 
 function guardMutation(path) {
-  if (typeof path !== 'number')
-    assert(demoRoot && inside(demoRoot, path), 'Write outside demo directory: ' + String(path));
+  const filename = pathString(path);
+  assert(demoRoot && inside(demoRoot, filename), 'Write outside demo directory: ' + filename);
 }
-for (const name of ['mkdirSync', 'writeFileSync', 'appendFileSync', 'unlinkSync']) {
+for (const name of ['mkdirSync', 'writeFileSync', 'appendFileSync', 'unlinkSync', 'rmdirSync']) {
   const original = fs[name];
   fs[name] = (path, ...args) => {
-    guardMutation(path);
+    const isOpenFile =
+      typeof path === 'number' && ['writeFileSync', 'appendFileSync'].includes(name);
+    if (!isOpenFile) guardMutation(path);
     return original(path, ...args);
   };
 }
@@ -56,10 +76,11 @@ fs.openSync = (path, flags, ...args) => {
   const writeFlags = fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT;
   if (typeof flags === 'string' ? flags !== 'r' && flags !== 'rs' : flags & writeFlags)
     guardMutation(path);
+  else guardRead(path);
   return open(path, flags, ...args);
 };
 
-for (const name of ['mkdtemp', 'mkdir', 'rm', 'writeFile', 'appendFile', 'unlink']) {
+for (const name of ['mkdtemp', 'mkdir', 'rm', 'rmdir', 'writeFile', 'appendFile', 'unlink']) {
   const original = fs.promises[name];
   fs.promises[name] = (path, ...args) => {
     guardMutation(path);
@@ -68,8 +89,7 @@ for (const name of ['mkdtemp', 'mkdir', 'rm', 'writeFile', 'appendFile', 'unlink
 }
 
 function guardRead(path) {
-  if (typeof path === 'string')
-    assert(!inside(join(root, 'home'), path), 'Read from real settings');
+  assert(!inside(join(root, 'home'), path), 'Read from real settings');
 }
 for (const name of ['existsSync', 'lstatSync', 'statSync', 'readdirSync']) {
   const original = fs[name];
@@ -95,8 +115,8 @@ if (mode === 'failure') {
 const rm = fs.rmSync;
 fs.rmSync = (path, ...args) => {
   guardMutation(path);
-  if (basename(path).startsWith('sealbridge-code-review-demo-')) {
-    if (mode === 'cleanup-failure') throw new Error('synthetic removal failure');
+  if (basename(pathString(path)).startsWith('sealbridge-code-review-demo-')) {
+    if (mode === 'cleanup-failure') guardMutation(join(root, 'home', 'identity-sentinel'));
     for (const file of ['alice.jsonl', 'bob.jsonl', 'relay-events']) {
       if (fs.existsSync(join(path, file))) fs.copyFileSync(join(path, file), join(root, file));
     }
@@ -106,7 +126,7 @@ fs.rmSync = (path, ...args) => {
 
 const read = fs.readFileSync;
 fs.readFileSync = (path, ...args) => {
-  guardRead(path);
+  if (typeof path !== 'number') guardRead(path);
   const result = read(path, ...args);
   if (
     mode === 'missing-reject' &&

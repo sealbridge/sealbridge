@@ -53,7 +53,7 @@ function run(args: string[], mode = 'normal') {
   expect(readdirSync(data)).toEqual(['config.json']);
   expect(readFileSync(join(home, 'identity-sentinel'), 'utf8')).toBe('keep this');
   expect(readFileSync(join(data, 'config.json'), 'utf8')).toBe('{"keyStore":"keychain"}');
-  expect(readdirSync(temp)).toHaveLength(mode === 'cleanup-failure' ? 1 : 0);
+  expect(readdirSync(temp), result.stderr).toHaveLength(mode === 'cleanup-failure' ? 1 : 0);
   expect(result.stderr).not.toContain('DEMO_TEST_KEYCHAIN_USED');
   return { ...result, captured: readdirSync(root), root };
 }
@@ -118,6 +118,14 @@ it.each([
   expect(result.stdout.includes('Cleanup complete')).toBe(mode !== 'cleanup-failure');
   if (mode === 'cleanup-failure')
     expect(result.stderr).toContain(join(result.root, 'temp', 'sealbridge-code-review-demo-'));
+});
+
+it('blocks writes and removals outside the dedicated directory for all supported path forms', () => {
+  const result = run(['--lang', 'en'], 'guard-paths');
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr).toContain(
+    'Blocked outside writes and removals for string, Buffer, and file URL paths',
+  );
 });
 
 it('prints help and rejects other options without setting up a session', () => {
