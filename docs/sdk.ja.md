@@ -161,7 +161,11 @@ JSON の metadata・イベントを受け取ります。`now`・`transportFactor
 `stopDelivery()` を呼びます。ホストのフォーム承認には
 `requireInteractiveApproval: true` を指定するか、`approvalProvider` を注入します。
 無指定時の policy-auto の既定値は変わりません。送信前の承認と最終検収は別です。
-接続の審査には別の `connectionReview` を使います。[MCP の説明](../README.ja.md)も
+接続の審査には別の `connectionReview` を使います。`connectionReview.review` が
+`false` を返すと、依頼も接続の申し込みも送らずにエラーになります。`message` と
+`code` は `CONNECTION_CONSENT_REJECTED` で、`peerOwnerDid` に宛先を含みます。
+複数宛先で接続同意が必要な場合は、必要な承認がそろってから送信します。
+[MCP の説明](../README.ja.md)も
 参照してください。
 
 ## 監査の中断証拠

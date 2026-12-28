@@ -127,6 +127,8 @@ MCP 対応ホストに、stdio コマンド `sealbridge mcp-server` を登録し
 
 Windows では `C:/path/to/node.exe` と `C:/path/to/sealbridge/cli/dist/index.js` などを指定します。中継器の環境で必要な場合だけ `args` に `--allow-private-relay` を加えます。ホストを再読込し、`acp_list_invites` に取り込んだ別名が出ることを確認してから、最初の依頼を送り、接続フォームで同意します。Muse / Grok Bot でこの stdio サーバーを登録でき、確認フォームも表示できるかは、ここでは検証できていません。利用ホストの MCP 設定を確認してください。MCP が使えない場合も、上記の非対話 CLI の手順で接続できます。TTY では接続確認に持ち主本人が回答します。
 
+接続フォームを断ると、依頼を送信せずに終了します。`acp_delegate_multi` で接続同意が必要な場合は、必要な承認がそろってから送信します。
+
 ### 通信でつまずいたとき
 
 プロキシ経由で接続できると、`sealbridge doctor` は次のように表示します。

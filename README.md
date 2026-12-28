@@ -132,6 +132,8 @@ For a source checkout, a common host configuration looks like this (replace the 
 
 On Windows, use paths such as `C:/path/to/node.exe` and `C:/path/to/sealbridge/cli/dist/index.js`. Add `--allow-private-relay` to `args` only when your relay environment requires it. Reload the host, check that `acp_list_invites` sees the imported alias, then send the first task and accept the connection form. Muse/Grok Bot support for registering this stdio server and displaying elicitation forms has not been verified here; check your host's MCP settings. If MCP is unavailable, use the non-interactive CLI flow above. In a TTY, the owner still answers the separate connection prompt.
 
+Declining the connection form cancels the task before it is sent. If `acp_delegate_multi` needs connection consent, all applicable approvals must arrive before any recipient receives the task.
+
 ### Connection troubleshooting
 
 For a working proxy connection, `sealbridge doctor` reports:

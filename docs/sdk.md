@@ -171,8 +171,12 @@ existing CLI lifecycle. For host-owned streams, construct `AcpMcpServer`, call
 `startDelivery()`, await `serve(readable, writable)`, and call `stopDelivery()` in
 `finally`. Configure `requireInteractiveApproval: true` for host form approval or
 inject an `approvalProvider`; the unflagged policy-auto default is unchanged.
-Approval before sending and final verification remain separate. Connection review
-is a separate `connectionReview` option. See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
+Approval before sending and final verification remain separate. If
+`connectionReview.review` returns `false`, delegation rejects before sending the
+task or offer. The error has `message` and `code` set to `CONNECTION_CONSENT_REJECTED`
+and a `peerOwnerDid` field. For multi-worker calls requiring connection consent,
+the client gathers the applicable approvals before sending to any recipient.
+See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
 
 ## Audit evidence
 

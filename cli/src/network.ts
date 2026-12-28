@@ -1302,13 +1302,9 @@ export async function networkCommand(
         ? undefined
         : connectionHumanReview(
             interactive
-              ? async (summary) => {
-                  const approved = application.connectionReview
-                    ? await application.connectionReview(summary)
-                    : await confirmDelegation(summary, 'Confirm owner decision [y/N]? ');
-                  if (!approved) throw delegateNotSent();
-                  return true;
-                }
+              ? (summary) =>
+                  application.connectionReview?.(summary) ??
+                  confirmDelegation(summary, 'Confirm owner decision [y/N]? ')
               : application.connectionReview,
           ),
       connectAcceptedInvite:
@@ -1402,6 +1398,10 @@ export async function networkCommand(
           Object.entries(sessionTimeouts(f)).filter(([, value]) => value !== undefined),
         ),
       });
+    } catch (error) {
+      if (interactive && error instanceof Error && error.message === 'CONNECTION_CONSENT_REJECTED')
+        throw delegateNotSent();
+      throw error;
     } finally {
       client.stopDelivery();
     }

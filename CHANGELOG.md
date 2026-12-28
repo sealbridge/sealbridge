@@ -6,8 +6,8 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ### Fixed
 
-- Interactive `sealbridge delegate` shows the recipient, title and input size before asking to send. Declining either the send or connection prompt stops the delegation before it sends a task or connection offer. Previously, answering N to the connection prompt still sent the task.
-- 対話端末の `sealbridge delegate` は宛先・題名・入力サイズを表示してから送信を確認します。送信確認か接続確認を断ると、依頼も接続の申し込みも送信せずに終了します。以前は接続確認に N と答えても依頼が送られていました。
+- Interactive `sealbridge delegate` shows the recipient, title and input size before asking to send. Previously, both the CLI and MCP sent tasks after the requester declined connection consent. A refusal now cancels the delegation before any task or connection offer is sent. MCP cannot send a one-off task by declining the connection form. For an interactive CLI one-off send, use `--no-connect`. SDK callers supplying `connectionReview` now receive an error with `message` and `code` set to `CONNECTION_CONSENT_REJECTED` and the recipient in `peerOwnerDid` when their reviewer returns `false`. If a multi-worker call requires connection consent, every candidate reaches a decision or fails preparation before the first send. A refusal or connection-review timeout cancels the batch.
+- 対話端末の `sealbridge delegate` は宛先・題名・入力サイズを表示してから送信を確認します。以前は CLI と MCP の両方で、接続確認を断っても依頼が送られていました。現在は拒否すると、依頼も接続の申し込みも送信せずに終了します。MCP で接続フォームを断って単発送信することはできません。対話 CLI で単発で送るには `--no-connect` を使います。SDK の `connectionReview` が `false` を返すと依頼を送らず、`message` と `code` が `CONNECTION_CONSENT_REJECTED` で、`peerOwnerDid` に宛先を含むエラーを返します。複数宛先で接続同意が必要な場合、各候補の確認または準備の終了を待ってから送信します。拒否や接続確認の時間切れがあれば全件中止します。
 
 ## [0.10.5] - 2026-12-26
 

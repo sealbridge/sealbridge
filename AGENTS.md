@@ -761,6 +761,12 @@ C1 の永続化はゲートウェイのプロセス再起動を対象とし、�
 セッションの送信と処理済み受信記録は、準備時に署名者ロックを取得せず、一意の一時ファイルへ非同期に書き込みます。ハンドルを閉じてからアトミックに公開し、同じ署名者・relay の独立したタスクは並行して書き込めます。公開時に署名者ロックの下で容量と受信記録の状態を再確認し、ファイルシステムの再試行待機は行いません。既定のタスクジャーナルは追記ハンドルと変更のない検証済みチェックポイントを再利用し、圧縮時とワーカー停止時にハンドルを閉じます。
 [relay の動作](docs/relay-reliability.ja.md)を参照してください。
 
+Declining an MCP connection form cancels the delegation before sending. When
+a multi-worker call needs connection consent, all applicable approvals precede
+the first send.
+MCP の接続フォームを断ると送信前に中止します。複数宛先の依頼で接続同意が
+必要な場合は、必要な承認がそろってから送信します。
+
 The three MCP send tools (`acp_delegate_task`, `acp_delegate_multi`,
 `acp_resubmit_pending_request`) accept optional `idempotencyKey`, an exact Unicode
 string of 1–200 UTF-8 bytes, e.g. `"idempotencyKey":"review-2026-11-02"`.

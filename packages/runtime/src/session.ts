@@ -182,6 +182,7 @@ import { ConnectionRouter } from './connection-router.js';
 import type { ConnectedEvent } from './connection-router.js';
 import type { ConnectionHumanReviewProvider } from './connection-service.js';
 import { connectionIdFor } from './connection-service.js';
+import { DelegationConsent, DelegationConsentError } from './delegation-consent.js';
 import { openConnectionFrame } from './connection-transport.js';
 import type { IdentityStoreOptions } from './key-store.js';
 import { TaskJournal } from './task-journal.js';
@@ -4317,6 +4318,9 @@ export class RequesterClient {
       onProgress?: DelegateOptions['onProgress'];
       /** @internal Multi-delegation stops cancelling execution once DELIVER is recorded. */
       onDelivered?: () => void;
+      /** @internal Keep the batch before its first durable send until consent is complete. */
+      consent?: { group: DelegationConsent; index: number };
+      expectNoConnectionReview?: boolean;
     },
   ): Promise<SessionResult> {
     if (
@@ -4325,6 +4329,7 @@ export class RequesterClient {
     )
       throw new Error('INVALID_REQUIRE_ISOLATED_EXECUTION');
     const managedChild = managedChildHooks.get(options);
+    const consent = hooks?.consent;
     if (options.peerRef !== undefined) {
       if (
         typeof options.peerRef !== 'string' ||
@@ -4392,6 +4397,7 @@ export class RequesterClient {
     // Retain the reviewed values even if the caller changes its objects while awaiting consent.
     if (
       options.beforePropose ||
+      this.options.connectionReview ||
       managedChild ||
       (options.manifest ? options.manifest.contextGrant : options.contextGrant)?.deliveryMode ===
         'approval_redelegation'
@@ -4451,7 +4457,13 @@ export class RequesterClient {
                 ? (options.pendingRelayUrl ?? this.options.pendingRelayUrl)
                 : undefined,
             );
-    const rawCards = !invite && relay.discover ? await relay.discover() : [];
+    const discovery = !invite && relay.discover ? Promise.resolve(relay.discover()) : undefined;
+    const rawCards =
+      discovery && consent && options.signal
+        ? await abortable(discovery, options.signal)
+        : discovery
+          ? await discovery
+          : [];
     if (!Array.isArray(rawCards)) throw new Error('INVALID_AGENT_CARD');
     if (invite && options.discover) throw new Error('CONFLICTING_DISCOVERY_TARGET');
     const card = options.discover
@@ -4675,6 +4687,10 @@ export class RequesterClient {
         approvalSignal.throwIfAborted();
         await operation?.authorize(childIndex, evidence);
       } catch (error) {
+        if (consent && error instanceof Error && error.message === 'APPROVAL_REJECTED')
+          consent.group.cancel(new DelegationConsentError('APPROVAL_REJECTED', peer, error));
+        if (consent && Date.parse(manifest.deadline) <= Date.now())
+          consent.group.cancel(new Error('TASK_TIMEOUT'));
         if (approvalSignal.aborted)
           throw new Error(options.signal?.aborted ? 'APPROVAL_ABORTED' : 'APPROVAL_TIMEOUT');
         throw error;
@@ -4692,7 +4708,7 @@ export class RequesterClient {
         policy: 'configured-auto',
       });
     if (managedChild) await managedChild.prepare(manifest, options.input, peer!);
-    await operation?.sending();
+    if (!consent) await operation?.sending();
     const wireDelivery: WireDelivery | undefined =
       this.deliveryService && stableRelayUrl
         ? {
@@ -4783,6 +4799,18 @@ export class RequesterClient {
     };
     options.signal?.addEventListener('abort', onUserAbort);
     if (options.signal?.aborted) onUserAbort();
+    const awaitConsent = consent
+      ? async () => {
+          try {
+            signal.throwIfAborted();
+            await abortable(consent.group.arrive(consent.index), signal);
+            signal.throwIfAborted();
+          } catch (error) {
+            consent.group.cancel(signal.reason ?? error);
+            throw error;
+          }
+        }
+      : undefined;
     try {
       const capabilityChains =
         options.capabilityChains ??
@@ -4812,6 +4840,7 @@ export class RequesterClient {
         });
       let connectionRequest: SignedEnvelope | undefined;
       let connectionRouter: ConnectionRouter | undefined;
+      if (consent) timeouts.running();
       if (this.options.connectionReview && protocolVersion === '0.2.0') {
         const relayUrl =
           invite?.relayUrl ?? card?.payload.relayEndpoint ?? this.options.pendingRelayUrl;
@@ -4826,6 +4855,9 @@ export class RequesterClient {
           });
         if (store.ownerDid !== owner.did) throw new Error('CONNECTION_OWNER_MISMATCH');
         if (store.connectionState(peer) !== 'connected') {
+          if (hooks?.expectNoConnectionReview) throw new Error('CONNECTION_REVIEW_CHANGED');
+          timeouts.running();
+          const provider = this.options.connectionReview;
           connectionRouter = new ConnectionRouter({
             owner,
             relay,
@@ -4850,26 +4882,55 @@ export class RequesterClient {
               ...this.options.identityOptions,
               now: this.options.now,
             }),
-            humanReview: this.options.connectionReview,
+            humanReview: {
+              kind: 'human',
+              review: async (context) => {
+                try {
+                  const approved = await abortable(provider.review(context), signal);
+                  if (approved !== true) throw new Error('APPROVAL_REJECTED');
+                } catch (error) {
+                  if (signal.aborted) consent?.group.cancel(signal.reason);
+                  if (error instanceof Error && error.message === 'APPROVAL_REJECTED') {
+                    const refusal = new DelegationConsentError(
+                      'CONNECTION_CONSENT_REJECTED',
+                      peer,
+                      error,
+                    );
+                    consent?.group.cancel(refusal);
+                    throw refusal;
+                  }
+                  if (consent && error instanceof DOMException && error.name === 'TimeoutError')
+                    consent.group.cancel(
+                      new DelegationConsentError('CONNECTION_CONSENT_TIMEOUT', peer, error),
+                    );
+                  throw error;
+                }
+                await awaitConsent?.();
+                return true;
+              },
+            },
             now: this.options.now,
             allowPrivateRelay: this.options.allowPrivateRelay,
             onConnectionEvent: this.options.onConnectionEvent,
           });
-          try {
-            const request = await connectionRouter.service.request({
-              toOwnerDid: peer,
-              ...(invite ? { inviteToken: options.to } : card ? { peerAgentCard: card } : {}),
-              originProposalDigest: digest({ manifest, input: options.input }),
-              deferDelivery: true,
-            });
-            connectionRequest = store
-              .controlSnapshot()
-              .find((r) => r.offer.requestId === request.requestId)?.outbox[0]?.envelope;
-          } catch (error) {
-            if (!(error instanceof Error) || error.message !== 'APPROVAL_REJECTED') throw error;
-          }
+          const request = await connectionRouter.service.request({
+            toOwnerDid: peer,
+            ...(invite ? { inviteToken: options.to } : card ? { peerAgentCard: card } : {}),
+            originProposalDigest: digest({ manifest, input: options.input }),
+            deferDelivery: true,
+            signal,
+          });
+          connectionRequest = store
+            .controlSnapshot()
+            .find((r) => r.offer.requestId === request.requestId)?.outbox[0]?.envelope;
         }
       }
+      if (consent) {
+        if (!connectionRouter) await awaitConsent?.();
+        signal.throwIfAborted();
+        await operation?.sending();
+      }
+      if (consent || connectionRouter) timeouts.wait();
       if (connectionRouter) inbox.setConnections(connectionRouter);
       // Recheck the live phase immediately before transmission; owner review may cross a boundary.
       await retryDeliveryBusy(
@@ -5100,6 +5161,8 @@ export class RequesterClient {
         verification: result,
       };
     } catch (e) {
+      if (signal.reason instanceof Error && signal.reason.message === 'TASK_TIMEOUT')
+        consent?.group.cancel(signal.reason);
       if (e instanceof PeerRejectedError && wireDelivery) {
         await wireDelivery.service.withStore(() => {
           if (e.code === 'PENDING_OWNER_APPROVAL')
@@ -5309,19 +5372,40 @@ export class RequesterClient {
     )
       throw new Error('INVALID_QUORUM_SIZE');
     const resolved = options.workers.map((worker) =>
-      resolveWorkerTarget(worker, this.options.allowPrivateRelay),
+      resolveWorkerTarget(worker, this.options.allowPrivateRelay, !!this.options.connectionReview),
     );
-    await canonicalizeDiscoveredWorkers(resolved, {
+    const canonicalize = canonicalizeDiscoveredWorkers(resolved, {
       relay: this.options.relay,
       owner: this.options.owner,
       allowPrivateRelay: this.options.allowPrivateRelay,
       lookup: this.options.lookup,
+      observesConnectionVersion: (did) => this.protocol.floor(did, did) === '0.2.0',
     });
+    if (options.signal) await abortable(canonicalize, options.signal);
+    else await canonicalize;
     const seenWorkers = new Set<string>();
     for (const worker of resolved) {
       if (seenWorkers.has(worker.workerDid)) throw new Error('DUPLICATE_WORKER_TARGET');
       seenWorkers.add(worker.workerDid);
     }
+    const store = this.options.connectionReview
+      ? (this.options.connectionStore ??
+        new WorkerTrustStore(this.options.owner, {
+          path: this.options.identityOptions
+            ? workerIntakePath(this.options.owner.did, this.options.identityOptions)
+            : undefined,
+          now: this.options.now,
+        }))
+      : undefined;
+    const consent =
+      store &&
+      resolved.some(
+        (worker) =>
+          worker.supportsConnectionReview !== false &&
+          store.connectionState(worker.ownerDid ?? worker.workerDid) !== 'connected',
+      )
+        ? new DelegationConsent(count)
+        : undefined;
     const controllers = options.workers.map(() => new AbortController());
     const finished = options.workers.map(() => false);
     const delivered = options.workers.map(() => false);
@@ -5348,9 +5432,11 @@ export class RequesterClient {
       });
     };
     const jobs = resolved.map(async (worker, index) => {
-      const signal = options.signal
-        ? AbortSignal.any([options.signal, controllers[index].signal])
-        : controllers[index].signal;
+      const signal = AbortSignal.any([
+        controllers[index].signal,
+        ...(options.signal ? [options.signal] : []),
+        ...(consent ? [consent.signal] : []),
+      ]);
       try {
         const result = await this.delegate(
           {
@@ -5382,6 +5468,11 @@ export class RequesterClient {
               : undefined,
           },
           {
+            ...(consent
+              ? { consent: { group: consent, index } }
+              : store
+                ? { expectNoConnectionReview: true }
+                : {}),
             onDelivered: () => {
               delivered[index] = true;
             },
@@ -5413,6 +5504,8 @@ export class RequesterClient {
         }
         return { index, result, outputDigest, workerDid };
       } catch (error) {
+        if (options.signal?.aborted) consent?.cancel(options.signal.reason);
+        void consent?.arrive(index);
         if (error instanceof IncompleteSettlementError)
           incompleteReceipts.push(error.incompleteReceipt);
         await options.idempotencyOperation?.childReady(index, error);
@@ -5436,7 +5529,7 @@ export class RequesterClient {
       try {
         winner = await Promise.any(jobs);
       } catch {
-        throw Object.assign(allApprovalFailed() ?? new Error('RACE_FAILED'), {
+        throw Object.assign(consent?.error ?? allApprovalFailed() ?? new Error('RACE_FAILED'), {
           receipts,
           incompleteReceipts,
         });
@@ -5469,10 +5562,13 @@ export class RequesterClient {
     }
     await Promise.allSettled(jobs);
     if (!winnerDigest)
-      throw Object.assign(allApprovalFailed() ?? new Error('QUORUM_NOT_REACHED'), {
-        receipts,
-        incompleteReceipts,
-      });
+      throw Object.assign(
+        consent?.error ?? allApprovalFailed() ?? new Error('QUORUM_NOT_REACHED'),
+        {
+          receipts,
+          incompleteReceipts,
+        },
+      );
     const seenWinners = new Set<string>();
     const winners = receipts.filter((receipt) => {
       if (receipt.outputDigest !== winnerDigest || seenWinners.has(receipt.workerDid)) return false;
@@ -5505,22 +5601,37 @@ function canonicalInviteToken(token: string | Signed<Invite>): string {
 function resolveWorkerTarget(
   target: DelegateWorkerTarget,
   allowPrivateRelay?: boolean,
-): DelegateWorkerTarget & { inviteToken?: string } {
-  let workerDid = target.workerDid;
-  let inviteToken: string | undefined;
+  allowExpired?: boolean,
+): ResolvedWorkerTarget {
+  const workerDid = target.workerDid;
   if (target.inviteToken !== undefined && target.inviteToken !== '') {
-    inviteToken = canonicalInviteToken(target.inviteToken);
-    const invite = parseAndVerifyInviteToken(inviteToken, Date.now(), { allowPrivateRelay });
+    const inviteToken = canonicalInviteToken(target.inviteToken);
+    const invite = parseAndVerifyInviteToken(inviteToken, Date.now(), {
+      allowPrivateRelay,
+      allowExpired,
+    });
     const verified = invite.agentCard.payload.agentDid;
     if (verified !== invite.agentDid) throw new Error('WORKER_DID_MISMATCH');
     if (workerDid && workerDid !== verified) throw new Error('WORKER_DID_MISMATCH');
-    workerDid = verified;
-  } else {
-    if (typeof workerDid !== 'string' || workerDid.length === 0) throw new Error('INVALID_DID');
-    resolveDid(workerDid);
+    return {
+      workerDid: verified,
+      inviteToken,
+      relayUrl: target.relayUrl,
+      ownerDid: invite.ownerDid,
+      supportsConnectionReview:
+        invite.agentCard.payload.protocolVersions?.includes('0.2.0') ?? false,
+    };
   }
-  return { workerDid, inviteToken, relayUrl: target.relayUrl };
+  if (typeof workerDid !== 'string' || workerDid.length === 0) throw new Error('INVALID_DID');
+  resolveDid(workerDid);
+  return { workerDid, relayUrl: target.relayUrl };
 }
+
+type ResolvedWorkerTarget = DelegateWorkerTarget & {
+  inviteToken?: string;
+  ownerDid?: string;
+  supportsConnectionReview?: boolean;
+};
 function verifiedWorkerDid(bundle: AuditBundle, expectedDid: string): string {
   if (!verifyAudit(bundle).valid) throw new Error('VERIFICATION_REJECTED');
   const accept = bundle.entries.find((entry) => entry.body.eventType === 'ACCEPT');
@@ -5542,12 +5653,13 @@ function verifiedWorkerDid(bundle: AuditBundle, expectedDid: string): string {
   return worker.agentDid;
 }
 async function canonicalizeDiscoveredWorkers(
-  targets: Array<{ workerDid: string; inviteToken?: string; relayUrl?: string }>,
+  targets: ResolvedWorkerTarget[],
   options: {
     relay?: RelayTransport | string;
     owner: KeyPair;
     allowPrivateRelay?: boolean;
     lookup?: RelayClientSecurityOptions['lookup'];
+    observesConnectionVersion: (did: string) => boolean;
   },
 ): Promise<void> {
   const pending = targets.filter((target) => !target.inviteToken);
@@ -5567,13 +5679,18 @@ async function canonicalizeDiscoveredWorkers(
           allowPrivateRelay: options.allowPrivateRelay,
           lookup: options.lookup,
         });
-        if (!relay.discover) return;
-        const cards = await relay.discover();
+        const cards = relay.discover ? await relay.discover() : [];
         if (!Array.isArray(cards)) return;
         const now = Date.now();
         for (const target of group) {
           const card = findDiscoveredAgentCard(cards, target.workerDid, now);
-          if (card) target.workerDid = card.payload.agentDid;
+          if (card) {
+            target.workerDid = card.payload.agentDid;
+            target.ownerDid = card.payload.ownerDid;
+            target.supportsConnectionReview =
+              card.payload.protocolVersions?.includes('0.2.0') ?? false;
+          } else
+            target.supportsConnectionReview = options.observesConnectionVersion(target.workerDid);
         }
       } catch (error) {
         if (error instanceof Error && error.message === 'AMBIGUOUS_AGENT_CARD_OWNER') throw error;
