@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, lstatSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline/promises';
+import { createInterface } from 'node:readline';
 import { autoAcceptPolicy, digest, generateKeyPair, signApproval, validateSchema } from '@acp/core';
 import { parseJsonl, verifyAudit } from '@acp/ledger';
 import { InMemoryRelay } from '@acp/relay';
@@ -55,6 +55,7 @@ function confirmRejected(path: string, taskId: string): void {
 export async function runCodeReviewDemo(
   language: Language,
   sendPrompt: SendPrompt,
+  cliName: string,
 ): Promise<number> {
   const m = messages[language];
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY);
@@ -69,14 +70,18 @@ export async function runCodeReviewDemo(
     if (!interactive) return true;
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     terminal.once('SIGINT', onInterrupt);
+    let onAbort!: () => void;
     try {
-      return (
-        (await terminal.question(prompt, { signal: promptSignal })).trim().toLowerCase() === 'y'
-      );
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ERR_USE_AFTER_CLOSE') return false;
-      throw error;
+      const answer = await new Promise<string>((resolve, reject) => {
+        onAbort = () => reject(promptSignal.reason);
+        terminal.once('close', () => resolve(''));
+        promptSignal.addEventListener('abort', onAbort, { once: true });
+        if (promptSignal.aborted) onAbort();
+        else terminal.question(prompt, resolve);
+      });
+      return answer.trim().toLowerCase() === 'y';
     } finally {
+      promptSignal.removeEventListener('abort', onAbort);
       terminal.close();
     }
   }
@@ -174,7 +179,7 @@ export async function runCodeReviewDemo(
         manifest,
         signal,
         beforePropose: async (action) => {
-          out(m.send + '\n');
+          out(m.send + '\n\n' + m.connection + '\n');
           const { summary, prompt } = sendPrompt(action, bobName, language);
           out(summary);
           if (!(await ask(prompt, action.signal))) throw notSent;
@@ -233,10 +238,7 @@ export async function runCodeReviewDemo(
     process.removeListener('SIGINT', onInterrupt);
   }
   if (exitCode === 0) {
-    out('\n' + m.next);
-    out(
-      '  sealbridge delegate --to bob --title "Code review" --description "Review this diff" --input-file changes.diff',
-    );
+    out('\n' + m.next(cliName));
   }
   return exitCode;
 }

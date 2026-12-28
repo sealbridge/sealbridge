@@ -340,7 +340,7 @@ async function main(args: string[]) {
             ? 'ja'
             : 'en';
         const { runCodeReviewDemo } = await import('@acp/code-review-demo');
-        process.exitCode = await runCodeReviewDemo(language, taskSendPrompt);
+        process.exitCode = await runCodeReviewDemo(language, taskSendPrompt, cliName);
         break;
       }
       if (rest.includes('--help') || rest.includes('-h')) {

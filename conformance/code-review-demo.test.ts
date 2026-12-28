@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -17,7 +25,18 @@ function run(args: string[], mode = 'normal') {
   const home = join(root, 'home');
   const data = join(home, 'data');
   const temp = join(root, 'temp');
+  const defaults = Object.fromEntries(
+    [
+      'LOCALAPPDATA',
+      'APPDATA',
+      'XDG_DATA_HOME',
+      'XDG_CONFIG_HOME',
+      'XDG_CACHE_HOME',
+      'XDG_STATE_HOME',
+    ].map((key) => [key, join(home, key)]),
+  );
   mkdirSync(data, { recursive: true });
+  for (const directory of Object.values(defaults)) mkdirSync(directory);
   mkdirSync(temp);
   writeFileSync(join(home, 'identity-sentinel'), 'keep this');
   writeFileSync(join(data, 'config.json'), '{"keyStore":"keychain"}');
@@ -34,6 +53,7 @@ function run(args: string[], mode = 'normal') {
     {
       env: {
         ...process.env,
+        ...defaults,
         HOME: home,
         USERPROFILE: home,
         SEALBRIDGE_DATA_DIR: data,
@@ -49,12 +69,26 @@ function run(args: string[], mode = 'normal') {
     },
   );
   if (result.error) throw result.error;
-  expect(readdirSync(home).sort()).toEqual(['data', 'identity-sentinel']);
+  expect(readdirSync(home).sort()).toEqual(
+    [...Object.keys(defaults), 'data', 'identity-sentinel'].sort(),
+  );
+  for (const directory of Object.values(defaults)) expect(readdirSync(directory)).toEqual([]);
   expect(readdirSync(data)).toEqual(['config.json']);
   expect(readFileSync(join(home, 'identity-sentinel'), 'utf8')).toBe('keep this');
   expect(readFileSync(join(data, 'config.json'), 'utf8')).toBe('{"keyStore":"keychain"}');
   expect(readdirSync(temp), result.stderr).toHaveLength(mode === 'cleanup-failure' ? 1 : 0);
   expect(result.stderr).not.toContain('DEMO_TEST_KEYCHAIN_USED');
+  const network = join(root, 'network-attempts');
+  expect(
+    existsSync(network) ? readFileSync(network, 'utf8').trim() : '',
+    'Unexpected network attempts',
+  ).toBe('');
+  const filesystem = join(root, 'filesystem-attempts');
+  const attempts = existsSync(filesystem)
+    ? readFileSync(filesystem, 'utf8').trim().split('\n')
+    : [];
+  const expectedWrites = mode === 'guard-paths' ? 30 : mode === 'cleanup-failure' ? 1 : 0;
+  expect(attempts, 'Unexpected filesystem attempts').toEqual(Array(expectedWrites).fill('write'));
   return { ...result, captured: readdirSync(root), root };
 }
 
@@ -73,7 +107,7 @@ it.each([
   );
 });
 
-it.each(['no-send', 'blank-send'])(
+it.each(['no-send', 'blank-send', 'eof-send'])(
   'keeps a declined request off Bob’s relay queue (%s)',
   (mode) => {
     const result = run(['--lang', 'en'], mode);
@@ -88,6 +122,7 @@ it.each(['no-send', 'blank-send'])(
 it.each([
   ['en', 'Both logs recorded your decision', 'no-result'],
   ['ja', '断ったことは、2 人の記録に残りました', 'blank-result'],
+  ['en', 'Both logs recorded your decision', 'eof-result'],
 ])('shows the recorded refusal in %s without claiming VALID', (lang, message, mode) => {
   const result = run(['--lang', lang], mode);
   expect(result.status, result.stderr).toBe(0);
@@ -120,12 +155,58 @@ it.each([
     expect(result.stderr).toContain(join(result.root, 'temp', 'sealbridge-code-review-demo-'));
 });
 
-it('blocks writes and removals outside the dedicated directory for all supported path forms', () => {
+it('checks the demo filesystem guard', () => {
   const result = run(['--lang', 'en'], 'guard-paths');
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stderr).toContain(
-    'Blocked outside writes and removals for string, Buffer, and file URL paths',
-  );
+});
+
+it('checks the demo network guard', () => {
+  expect(() => run(['--lang', 'en'], 'guard-network')).toThrow(/Unexpected network attempts/);
+  expect(
+    readFileSync(join(roots.at(-1)!, 'network-attempts'), 'utf8')
+      .trim()
+      .split('\n'),
+  ).toEqual(['fetch', 'dns']);
+});
+
+it.skipIf(process.platform === 'win32')('cleans up after a process interrupt', () => {
+  const result = run(['--lang', 'en'], 'process-interrupt');
+  expect(result.signal).toBeNull();
+  expect(result.status, result.stderr).toBe(130);
+  expect(result.stdout).toContain('Cleanup complete');
+  expect(result.captured).not.toContain('relay-events');
+});
+
+it.each([
+  [
+    'en',
+    'The demo has already connected Alice and Bob.',
+    'In a real request,',
+    'The demo calls no AI.',
+    'If you have not installed Sealbridge yet, follow the steps on that page first.',
+  ],
+  [
+    'ja',
+    'つながりは、デモが先に作ってあります。',
+    '本物の依頼では、',
+    'デモは AI を呼びません。',
+    'まだインストールしていない場合は、先にこのページの手順でインストールしてください。',
+  ],
+])('explains the demo and next steps in %s', (lang, connection, warning, noAI, install) => {
+  for (const [mode, cliName] of [
+    ['normal', 'sealbridge'],
+    ['local-name', 'sealbridge-local'],
+  ]) {
+    const { stdout, stderr, status } = run(['--lang', lang], mode);
+    expect(status, stderr).toBe(0);
+    const send = stdout.slice(stdout.indexOf('[2/4]'), stdout.indexOf('[3/4]'));
+    expect(send).toContain(connection);
+    expect(send).toContain(warning);
+    expect(send).toContain(noAI);
+    expect(stdout).toContain(install);
+    expect(stdout).toMatch(new RegExp('^  ' + cliName + ' accept --paste --alias bob$', 'm'));
+    expect(stdout).toMatch(new RegExp('^  ' + cliName + ' delegate --to bob ', 'm'));
+  }
 });
 
 it('prints help and rejects other options without setting up a session', () => {

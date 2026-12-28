@@ -20,6 +20,7 @@ export const messages = {
     preview:
       'デモでは差分をここに表示します。本物の delegate の送信確認では入力の全文は表示されません。',
     send: '[2/4] 頼む',
+    connection: 'つながりは、デモが先に作ってあります。',
     auto: '端末ではないので、2 つの問いに y と答えたものとして進めます。',
     unsent: '送りませんでした。Bob には何も届いていません。',
     received:
@@ -37,7 +38,8 @@ export const messages = {
     clean: '片づけ: デモのデータを消しました。',
     cleanupFailed: 'デモのデータを消せませんでした',
     failed: 'デモの失敗',
-    next: '次は、本物の友だちに頼んでみませんか？\n\n友だちにこのページを送る\n  https://sealbridge.dev/ja/get-started/\n届いた招待リンクを取り込む\n  sealbridge accept --paste --alias bob\n差分を changes.diff に保存して、端末で頼む',
+    next: (cliName: string) =>
+      `次は、本物の友だちに頼んでみませんか？\n\n友だちにこのページを送る\n  https://sealbridge.dev/ja/get-started/\nまだインストールしていない場合は、先にこのページの手順でインストールしてください。\n届いた招待リンクを取り込む\n  ${cliName} accept --paste --alias bob\n差分を changes.diff に保存して、端末で頼む\n  ${cliName} delegate --to bob --title "Code review" --description "Review this diff" --input-file changes.diff`,
   },
   en: {
     intro:
@@ -45,6 +47,7 @@ export const messages = {
     diff: '[1/4] The diff',
     preview: 'The demo shows the diff here. The real delegate send prompt omits the full input.',
     send: '[2/4] Send the request',
+    connection: 'The demo has already connected Alice and Bob.',
     auto: 'Running outside a terminal. Continuing as if you answered y to both prompts.',
     unsent: 'Nothing was sent. Bob did not receive a request.',
     received:
@@ -61,6 +64,7 @@ export const messages = {
     clean: 'Cleanup complete. The demo data was removed.',
     cleanupFailed: 'Could not remove demo data',
     failed: 'Demo failed',
-    next: 'Try asking a real friend next.\n\nSend them this page\n  https://sealbridge.dev/get-started/\nImport the invitation link they send you\n  sealbridge accept --paste --alias bob\nSave your diff to changes.diff and send the request in a terminal',
+    next: (cliName: string) =>
+      `Try asking a real friend next.\n\nSend them this page\n  https://sealbridge.dev/get-started/\nIf you have not installed Sealbridge yet, follow the steps on that page first.\nImport the invitation link they send you\n  ${cliName} accept --paste --alias bob\nSave your diff to changes.diff and send the request in a terminal\n  ${cliName} delegate --to bob --title "Code review" --description "Review this diff" --input-file changes.diff`,
   },
 };

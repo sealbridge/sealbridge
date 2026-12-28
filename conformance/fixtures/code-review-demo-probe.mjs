@@ -1,15 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import dgram from 'node:dgram';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { InMemoryRelay } from '../../packages/relay/dist/index.js';
-import { isEncryptedEnvelopePayload } from '../../packages/core/dist/index.js';
 
 const root = process.env.DEMO_TEST_ROOT;
 const mode = process.env.DEMO_TEST_MODE;
+const { openSync, writeSync, closeSync, copyFileSync } = fs;
+function note(filename, line) {
+  const fd = openSync(join(root, filename), 'a');
+  try {
+    writeSync(fd, line + '\n');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function blockNetwork(name) {
+  return () => {
+    note('network-attempts', name);
+    throw new Error('Unexpected network operation: ' + name);
+  };
+}
+globalThis.fetch = async () => blockNetwork('fetch')();
+net.Socket.prototype.connect = blockNetwork('connect');
+net.Server.prototype.listen = blockNetwork('listen');
+for (const method of ['bind', 'connect', 'send']) {
+  dgram.Socket.prototype[method] = blockNetwork('udp');
+}
+for (const resolver of [
+  dns,
+  dns.promises,
+  dns.Resolver.prototype,
+  dns.promises.Resolver.prototype,
+]) {
+  for (const method of Object.getOwnPropertyNames(resolver)) {
+    if (/^(lookup|lookupService|resolve.*|reverse)$/.test(method))
+      resolver[method] = blockNetwork('dns');
+  }
+}
+syncBuiltinESMExports();
+
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier.includes('keyring')) {
@@ -17,6 +53,16 @@ registerHooks({
       throw new Error('DEMO_TEST_KEYCHAIN_USED');
     }
     return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (mode === 'local-name' && url.endsWith('/cli/dist/distribution.js'))
+      return {
+        format: 'module',
+        source:
+          "export const LOCAL_DISTRIBUTION = true; export const cliName = 'sealbridge-local';",
+        shortCircuit: true,
+      };
+    return next(url, context);
   },
 });
 
@@ -40,21 +86,15 @@ fs.mkdtempSync = (prefix, ...args) => {
   assert(inside(join(root, 'temp'), prefix));
   assert(basename(pathString(prefix)).startsWith('sealbridge-code-review-demo-'));
   demoRoot = makeTemp(prefix, ...args);
-  if (mode === 'guard-paths') {
-    const sentinel = join(root, 'home', 'identity-sentinel');
-    for (const path of [sentinel, Buffer.from(sentinel), pathToFileURL(sentinel)]) {
-      assert.throws(() => fs.writeFileSync(path, 'overwritten'), /Write outside demo directory/);
-      assert.throws(() => fs.rmSync(path), /Write outside demo directory/);
-    }
-    assert.throws(() => fs.rmSync({ toString: () => sentinel }), /Unsupported filesystem path/);
-    console.error('Blocked outside writes and removals for string, Buffer, and file URL paths');
-  }
   return demoRoot;
 };
 
 function guardMutation(path) {
   const filename = pathString(path);
-  assert(demoRoot && inside(demoRoot, filename), 'Write outside demo directory: ' + filename);
+  if (!demoRoot || !inside(demoRoot, filename)) {
+    note('filesystem-attempts', 'write');
+    throw new Error('Write outside demo directory: ' + filename);
+  }
 }
 for (const name of ['mkdirSync', 'writeFileSync', 'appendFileSync', 'unlinkSync', 'rmdirSync']) {
   const original = fs[name];
@@ -65,39 +105,94 @@ for (const name of ['mkdirSync', 'writeFileSync', 'appendFileSync', 'unlinkSync'
     return original(path, ...args);
   };
 }
-const rename = fs.renameSync;
-fs.renameSync = (source, destination) => {
+function guardFirst(api, methods, guard) {
+  for (const method of methods) {
+    const original = api[method];
+    api[method] = (path, ...args) => {
+      guard(path, ...args);
+      return original(path, ...args);
+    };
+  }
+}
+for (const api of [fs, fs.promises]) {
+  guardFirst(
+    api,
+    ['mkdtemp', 'mkdir', 'rm', 'rmdir', 'unlink', 'truncate', 'chmod'],
+    guardMutation,
+  );
+  guardFirst(api, ['writeFile', 'appendFile'], (path) => {
+    if (!(api === fs && typeof path === 'number')) guardMutation(path);
+  });
+  guardFirst(api, ['open'], guardOpen);
+  guardFirst(api, ['copyFile', 'cp'], (source, destination) => {
+    guardMutation(destination);
+    guardRead(source);
+  });
+  guardFirst(api, ['rename', 'link'], (source, destination) => {
+    guardMutation(source);
+    guardMutation(destination);
+  });
+  guardFirst(api, ['readFile', 'readdir', 'stat', 'lstat', 'access'], (path) => {
+    if (!(api === fs && typeof path === 'number')) guardRead(path);
+  });
+}
+guardFirst(fs, ['openSync'], guardOpen);
+guardFirst(fs, ['copyFileSync', 'cpSync'], (source, destination) => {
+  guardMutation(destination);
+  guardRead(source);
+});
+guardFirst(fs, ['renameSync', 'linkSync'], (source, destination) => {
   guardMutation(source);
   guardMutation(destination);
-  return rename(source, destination);
-};
-const open = fs.openSync;
-fs.openSync = (path, flags, ...args) => {
-  const writeFlags = fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT;
-  if (typeof flags === 'string' ? flags !== 'r' && flags !== 'rs' : flags & writeFlags)
+});
+guardFirst(fs, ['createWriteStream'], guardMutation);
+guardFirst(fs, ['createReadStream', 'accessSync'], guardRead);
+
+function guardOpen(path, flags) {
+  const { O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND } = fs.constants;
+  const writeFlags = O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND;
+  if (typeof flags === 'string' ? !['r', 'rs', 'sr'].includes(flags) : flags & writeFlags)
     guardMutation(path);
   else guardRead(path);
-  return open(path, flags, ...args);
-};
-
-for (const name of ['mkdtemp', 'mkdir', 'rm', 'rmdir', 'writeFile', 'appendFile', 'unlink']) {
-  const original = fs.promises[name];
-  fs.promises[name] = (path, ...args) => {
-    guardMutation(path);
-    return original(path, ...args);
-  };
 }
 
 function guardRead(path) {
-  assert(!inside(join(root, 'home'), path), 'Read from real settings');
+  if (inside(join(root, 'home'), path)) {
+    note('filesystem-attempts', 'read');
+    throw new Error('Read from test settings directory');
+  }
 }
-for (const name of ['existsSync', 'lstatSync', 'statSync', 'readdirSync']) {
-  const original = fs[name];
-  fs[name] = (path, ...args) => {
-    guardRead(path);
-    return original(path, ...args);
+guardFirst(fs, ['existsSync', 'lstatSync', 'statSync', 'readdirSync'], guardRead);
+
+function checkGuards() {
+  const sentinel = join(root, 'home', 'identity-sentinel');
+  const source = join(demoRoot, 'test-source');
+  fs.writeFileSync(source, 'sample');
+  const callback = (error) => {
+    throw error ?? new Error('Unexpected filesystem access');
   };
+  const operations = [
+    (path) => fs.writeFileSync(path, 'sample'),
+    (path) => fs.rmSync(path),
+    (path) => fs.promises.open(path, 'w'),
+    (path) => fs.writeFile(path, 'sample', callback),
+    (path) => fs.mkdir(path, callback),
+    (path) => fs.createWriteStream(path),
+    (path) => fs.copyFile(source, path, callback),
+    (path) => fs.promises.copyFile(source, path),
+    (path) => fs.rename(source, path, callback),
+    (path) => fs.promises.rename(source, path),
+  ];
+  for (const path of [sentinel, Buffer.from(sentinel), pathToFileURL(sentinel)]) {
+    for (const operate of operations)
+      assert.throws(() => operate(path), /Write outside demo directory/);
+  }
+  assert.throws(() => fs.rmSync({ toString: () => sentinel }), /Unsupported filesystem path/);
 }
+
+syncBuiltinESMExports();
+const { InMemoryRelay } = await import('../../packages/relay/dist/index.js');
+const { isEncryptedEnvelopePayload } = await import('../../packages/core/dist/index.js');
 
 const send = InMemoryRelay.prototype.send;
 InMemoryRelay.prototype.send = function (envelope) {
@@ -111,6 +206,20 @@ if (mode === 'failure') {
     throw new Error('synthetic preparation failure');
   };
 }
+if (mode === 'guard-paths' || mode === 'guard-network') {
+  const register = InMemoryRelay.prototype.register;
+  InMemoryRelay.prototype.register = function (...args) {
+    if (mode === 'guard-paths') checkGuards();
+    else {
+      void fetch('https://guard-test.invalid').catch(() => undefined);
+      assert.throws(
+        () => dns.lookup('guard-test.invalid', () => {}),
+        /Unexpected network operation/,
+      );
+    }
+    return register.apply(this, args);
+  };
+}
 
 const rm = fs.rmSync;
 fs.rmSync = (path, ...args) => {
@@ -118,7 +227,7 @@ fs.rmSync = (path, ...args) => {
   if (basename(pathString(path)).startsWith('sealbridge-code-review-demo-')) {
     if (mode === 'cleanup-failure') guardMutation(join(root, 'home', 'identity-sentinel'));
     for (const file of ['alice.jsonl', 'bob.jsonl', 'relay-events']) {
-      if (fs.existsSync(join(path, file))) fs.copyFileSync(join(path, file), join(root, file));
+      if (fs.existsSync(join(path, file))) copyFileSync(join(path, file), join(root, file));
     }
   }
   return rm(path, ...args);
@@ -144,27 +253,39 @@ fs.readFileSync = (path, ...args) => {
 const answers = {
   'no-send': ['n'],
   'blank-send': [''],
+  'eof-send': [null],
   'no-result': ['y', 'n'],
   'blank-result': ['y', ''],
+  'eof-result': ['y', null],
   'missing-reject': ['y', 'n'],
   interrupt: [],
+  'process-interrupt': [],
 }[mode];
 if (answers) {
   Object.defineProperty(process.stdin, 'isTTY', { value: true });
   Object.defineProperty(process.stderr, 'isTTY', { value: true });
-  const readline = createRequire(import.meta.url)('node:readline/promises');
+  const readline = createRequire(import.meta.url)('node:readline');
   readline.createInterface = () =>
     new (class extends EventEmitter {
-      async question(prompt, { signal }) {
+      pendingSignal;
+      question(prompt, reply) {
         process.stderr.write(prompt);
         if (mode === 'interrupt') {
           this.emit('SIGINT');
-          signal.throwIfAborted();
+          return;
+        }
+        if (mode === 'process-interrupt') {
+          this.pendingSignal = setInterval(() => process.kill(process.pid, 'SIGINT'), 100);
+          return;
         }
         assert(answers.length);
-        return answers.shift();
+        const answer = answers.shift();
+        if (answer === null) this.emit('close');
+        else reply(answer);
       }
-      close() {}
+      close() {
+        clearInterval(this.pendingSignal);
+      }
     })();
 }
 syncBuiltinESMExports();
