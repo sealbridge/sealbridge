@@ -102,7 +102,7 @@ export interface ConnectionPersistencePort {
   recordOutgoing(
     offer: ConnectionOffer,
     consent: Signed<ConnectionConsent>,
-    outbox: ConnectionOutboxEntry,
+    outbox: ConnectionOutboxEntry | undefined,
     now: number,
     replacement?: ExpiredConnectionReplacement,
   ): Promise<void>;
@@ -129,6 +129,7 @@ export interface ConnectionHumanReviewProvider {
     peerOwnerDid: string;
     requestDigest: string;
     request: Signed<ConnectionRequest>;
+    signal?: AbortSignal;
   }): Promise<boolean>;
 }
 export interface ConnectionInspectionPort {
@@ -158,6 +159,7 @@ export interface ConnectionServiceOptions {
   id?: () => string;
 }
 export type ConnectionServiceResult = {
+  proposalEnvelope?: SignedEnvelope;
   requestId: string;
   status: 'pending' | 'connected' | 'acknowledged';
   code?: 'PENDING_OWNER_APPROVAL' | 'CONNECTION_DELIVERY_PENDING';
@@ -194,6 +196,7 @@ export class ConnectionService {
   private async review(
     reason: 'outgoing' | 'incoming' | 'confirm-invite',
     request: Signed<ConnectionRequest>,
+    signal?: AbortSignal,
   ): Promise<Signed<ConnectionConsent>> {
     const provider = this.options.humanReview;
     if (!provider || provider.kind !== 'human') throw new Error('APPROVAL_CHANNEL_UNAVAILABLE');
@@ -205,7 +208,9 @@ export class ConnectionService {
       peerOwnerDid: p.fromOwnerDid === this.options.owner.did ? p.toOwnerDid : p.fromOwnerDid,
       requestDigest,
       request: structuredClone(request),
+      ...(signal ? { signal } : {}),
     });
+    signal?.throwIfAborted();
     if (approved !== true) throw new Error('APPROVAL_REJECTED');
     assertConnectionRequestCurrent(p, this.now());
     return signPayload(
@@ -288,6 +293,7 @@ export class ConnectionService {
     inviteToken?: string;
     originProposalDigest?: string;
     deferDelivery?: boolean;
+    signal?: AbortSignal;
     replaceExpired?: ExpiredConnectionReplacement;
   }): Promise<ConnectionServiceResult> {
     const invite =
@@ -323,7 +329,11 @@ export class ConnectionService {
       },
       this.options.owner,
     );
-    const consent = await this.review(invite ? 'confirm-invite' : 'outgoing', request);
+    const consent = await this.review(
+      invite ? 'confirm-invite' : 'outgoing',
+      request,
+      input.signal,
+    );
     // Owner review can outlast the fresh invitation; do not retire the old offer in that case.
     if (input.replaceExpired && input.inviteToken !== undefined)
       this.invite(input.inviteToken, input.toOwnerDid);
@@ -337,10 +347,11 @@ export class ConnectionService {
       offer.expiresAt,
     );
     if (input.replaceExpired && !invite) throw new Error('CONNECTION_NOT_PENDING');
+    // Proposal-bound consent is durable, but the offer can only travel in PROPOSE.
     await this.options.persistence.recordOutgoing(
       offer,
       consent,
-      outbox,
+      input.deferDelivery ? undefined : outbox,
       this.now(),
       input.replaceExpired,
     );
@@ -348,6 +359,7 @@ export class ConnectionService {
     return {
       requestId: offer.requestId,
       status: 'pending',
+      ...(input.deferDelivery ? { proposalEnvelope: outbox.envelope } : {}),
       ...(!delivered ? { code: 'CONNECTION_DELIVERY_PENDING' } : {}),
     };
   }

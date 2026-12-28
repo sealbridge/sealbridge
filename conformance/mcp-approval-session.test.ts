@@ -80,7 +80,7 @@ describe('resolved MCP approval sessions', () => {
       h.send({
         jsonrpc: '2.0',
         id: connection.id,
-        result: { action: 'accept', content: { connect: false } },
+        result: { action: 'accept', content: { connect: true } },
       });
       const final = await form(h, 2);
       expect(review(final)).toMatchObject({
@@ -132,7 +132,7 @@ describe('resolved MCP approval sessions', () => {
       h.send({
         jsonrpc: '2.0',
         id: connection.id,
-        result: { action: 'accept', content: { connect: false } },
+        result: { action: 'accept', content: { connect: true } },
       });
       const final = await form(h, 2);
       h.send({
@@ -277,12 +277,15 @@ describe('resolved MCP approval sessions', () => {
           'acp_delegate_multi',
         ),
       );
-      for (let index = 0; index < 2; index++) {
-        const pending = await form(h, index);
-        expect(review(pending).target.fanOut).toBe(2);
-        expect(h.messages.filter((m) => m.method === 'elicitation/create')).toHaveLength(index + 1);
-        h.send({ jsonrpc: '2.0', id: pending.id, result: { action: 'decline' } });
-      }
+      const first = await form(h);
+      expect(review(first).target.fanOut).toBe(2);
+      expect(h.messages.filter((m) => m.method === 'elicitation/create')).toHaveLength(1);
+      h.send(accept(first.id));
+      const second = await h.next(
+        (m) => m.id !== first.id && m.params?.requestedSchema?.required?.includes('approved'),
+      );
+      expect(review(second).target.fanOut).toBe(2);
+      h.send({ jsonrpc: '2.0', id: second.id, result: { action: 'decline' } });
       expect(body(await h.next((m) => m.id === 'multi')).error).toBe('APPROVAL_REJECTED');
       expect(send).not.toHaveBeenCalled();
     } finally {
@@ -310,7 +313,11 @@ describe('resolved MCP approval sessions', () => {
       );
       h.send(accept((await form(h)).id));
       const connection = await form(h, 1);
-      h.send({ jsonrpc: '2.0', id: connection.id, result: { action: 'decline' } });
+      h.send({
+        jsonrpc: '2.0',
+        id: connection.id,
+        result: { action: 'accept', content: { connect: true } },
+      });
       expect(body(await h.next((m) => m.id === 'large')).error).toContain(
         'APPROVAL_REVIEW_TOO_LARGE',
       );

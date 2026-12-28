@@ -222,10 +222,18 @@ it.each([false, true])(
       if (envelope.payload.eventType === 'PROPOSE') sent.push(openEnvelope(envelope, f.owner));
       return send(envelope);
     };
-    const result = await f.attempt(f.worker.invite());
-    expect(result[0]).toMatchObject({ status: 'fulfilled', value: { state: 'SETTLED' } });
+    const token = f.worker.invite();
+    if (consent) {
+      const result = await f.attempt(token);
+      expect(result[0]).toMatchObject({ status: 'fulfilled', value: { state: 'SETTLED' } });
+      expect(sent[0].connectionRequest).toBeDefined();
+    } else {
+      await expect(f.client.delegate({ ...f.task, to: token })).rejects.toThrow(
+        'CONNECTION_CONSENT_REJECTED',
+      );
+      expect(sent).toEqual([]);
+    }
     expect(asked).toBe(1);
-    expect(Boolean(sent[0].connectionRequest)).toBe(consent);
     const local = new WorkerTrustStore(f.requester, {
       path: workerIntakePath(f.requester.did, f.identityOptions),
     });

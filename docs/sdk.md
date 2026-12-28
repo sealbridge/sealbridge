@@ -171,8 +171,19 @@ existing CLI lifecycle. For host-owned streams, construct `AcpMcpServer`, call
 `startDelivery()`, await `serve(readable, writable)`, and call `stopDelivery()` in
 `finally`. Configure `requireInteractiveApproval: true` for host form approval or
 inject an `approvalProvider`; the unflagged policy-auto default is unchanged.
-Approval before sending and final verification remain separate. Connection review
-is a separate `connectionReview` option. See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
+Approval before sending and final verification remain separate. If
+`connectionReview.review` returns `false`, delegation rejects before sending the
+task or offer. The error has `message` and `code` set to `CONNECTION_CONSENT_REJECTED`
+and a `peerOwnerDid` field. For multi-worker calls, the client gathers required send approvals and connection
+consents before the first send. A refusal, timeout or expired invitation cancels the batch.
+See [MCP integration](../README.md#mcp-live-progress-revocation-and-quorum).
+
+A failed or unanswered webhook or SDK approval, including context redelegation approval, cancels the entire batch. Throw from `beforePropose` to refuse a send. A return value of `false` does not refuse it. SDK
+errors retain the original exception in `cause`. An offer attached to a task
+travels only with its proposal. If the task ends without delivery, submit it again.
+Connection sync cannot send that offer separately. Implementations of
+`ConnectionPersistencePort.recordOutgoing` must accept `undefined` for the outbox
+argument when an offer travels with a proposal.
 
 ## Audit evidence
 

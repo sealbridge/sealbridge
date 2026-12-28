@@ -128,8 +128,8 @@ export function acceptNextSteps(saved: SavedInvite, allowPrivateRelay: boolean) 
             ]
           : undefined,
       ),
-      en: 'Save the diff as changes.diff, then run in an interactive terminal and review the send approval. The peer and its model provider can read the code.',
-      ja: '差分を changes.diff に保存し、対話端末で実行して送信を承認してください。相手とモデル提供者はコードを読みます。',
+      en: 'Save the diff as changes.diff and run in an interactive terminal. Check the recipient, title and combined size of the input, description and output schema at the send prompt. The recipient’s agent and its model provider will read this content.',
+      ja: '差分を changes.diff に保存し、対話端末で実行してください。送信確認で宛先・題名・入力と説明と出力スキーマを合わせたサイズを確認できます。相手のエージェントとそのモデル提供者がこの内容を読みます。',
     },
     connect: {
       ...guidanceCommand(

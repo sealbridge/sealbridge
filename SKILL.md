@@ -438,7 +438,7 @@ DID に基づきます。同じ表示名でも所有者 DID は異なる場合�
 Follow [connections admission](docs/connections/admission.md) and the [Japanese workflow](docs/connections/admission.ja.md).
 Unknown tasks return terminal `PENDING_OWNER_APPROVAL`; do not retry automatically. Do not answer human connection prompts for the owner.
 Import and preview grant no consent. `connections confirm-invite` separately confirms the exact local role/DID and peer owner DID.
-Task approval and durable connection consent are separate; without explicit consent, attach no connection request.
+Task approval and durable connection consent are separate. Declining a required connection prompt cancels the send.
 Connected is indefinite limited. Matching owner-configured automatic rules skip per-task opening; the default is read-only from connected peers. Other work requires inspection and owner opening. See [automatic acceptance](docs/auto-accept.md). The library default inspection provider is unavailable; interactive CLI workers supply display inspection.
 
 The standalone CLI displays validated task manifest, input and capabilities as
@@ -461,7 +461,7 @@ task execution. `requests approve --trust trusted` remains a separate legacy gra
 
 未接続の依頼は終端の保留で、自動再試行しません。人間の接続確認には所有者本人が答えます。
 取り込み・プレビューは同意ではありません。接続の確認時はローカルの役割・DID と相手の所有者 DID を表示します。
-依頼の承認と接続への同意を別に確認し、接続に同意がなければ申し込みを添付しません。
+依頼の承認と接続への同意を別に確認します。必要な接続確認を断ると送信を中止します。
 接続は期限なしの limited です。持ち主の自動受付ルールに合う依頼は毎回の操作なしで実行し、合わない依頼には検査と所有者が開く操作が必要です。ライブラリの既定の検査は利用不可です。対話式 CLI ワーカーは表示による検査を行います。
 
 単体 CLI は検証済みの manifest・入力・能力を、端末制御文字をエスケープした
@@ -710,12 +710,14 @@ Hosts authorize review and manage acknowledgements and cleanup; see the [library
   explicit `work: write` setting. Never enable that setting on the owner's behalf.
   Signed automatic decisions include rule provenance; human decisions remain
   separate. Outside the rule, retain inspection and explicit owner opening.
-  Requester send/final verification and budget-increase approvals remain unchanged.
+  Interactive CLI `delegate` asks before sending and stops if the owner declines
+  the send or connection prompt. `--auto-approve` skips send and final verification.
   Never answer an interactive owner prompt without their decision. See
   [automatic acceptance](docs/auto-accept.md).
   既定は接続済みの相手から読むだけの自動受付です。書き換え・コマンドの自動受付は
   持ち主が明示的に選んだ場合だけです。モデルが代わりにオンにしてはいけません。
-  依頼側の送信・最終検収と予算増額の承認は維持し、人のプロンプトには本人が答えます。
+  対話端末の `delegate` は送信前に確認し、送信確認か接続確認を断ると中止します。
+  `--auto-approve` は送信確認と最終検収を省きます。人のプロンプトには本人が答えます。
 - Blind Relay session payloads are encrypted to the recipient `did:key`.
   Routing metadata stays visible. Use HTTPS between machines and exclude
   secrets from task inputs, descriptions, and deliverables. 中継器は
@@ -755,6 +757,12 @@ C1 の永続化はゲートウェイのプロセス再起動を対象とし、�
 
 セッションの送信と処理済み受信記録は、準備時に署名者ロックを取得せず、一意の一時ファイルへ非同期に書き込みます。ハンドルを閉じてからアトミックに公開し、同じ署名者・relay の独立したタスクは並行して書き込めます。公開時に署名者ロックの下で容量と受信記録の状態を再確認し、ファイルシステムの再試行待機は行いません。既定のタスクジャーナルは追記ハンドルと変更のない検証済みチェックポイントを再利用し、圧縮時とワーカー停止時にハンドルを閉じます。
 [relay の動作](docs/relay-reliability.ja.md)を参照してください。
+
+Declining an MCP connection form cancels the delegation before sending. When
+a multi-worker call requires approvals, it collects them before the first send.
+A refusal, timeout or expired invitation cancels the batch.
+MCP の接続フォームを断ると送信前に中止します。複数宛先の依頼は、必要な送信承認と
+接続同意がそろってから送信します。拒否、時間切れ、期限切れの招待があれば全件を中止します。
 
 The three MCP send tools (`acp_delegate_task`, `acp_delegate_multi`,
 `acp_resubmit_pending_request`) accept optional `idempotencyKey`, an exact Unicode

@@ -115,7 +115,7 @@ connections, acp_list_connections, acp_list_connection_requests.
 
 Connection consent and held requests:
 Task approval and connection consent are separate owner decisions. Without explicit
-connection consent, no connection request is attached. The human can confirm a
+connection consent, the task is cancelled before transmission. The human can confirm a
 saved invite separately, checking the selected role/DID and peer owner DID:
 Before running, use sealbridge invites list (or MCP acp_list_invites {}) with the same requester identity and replace <invite-alias> with the selected entry's invites[].alias.
   sealbridge connections confirm-invite <invite-alias> --role requester
@@ -162,7 +162,7 @@ budgets, --allow-task-type and --max-requests-per-minute instead. Board routes
 require connected peers. Protocol 0.2.0 is preferred when advertised; retirement
 starts from the release instant configured by maintainers, never install time.
 
-依頼の承認と接続への同意は別の判断です。明示的な同意がなければ申し込みを添付しません。
+依頼の承認と接続への同意は別の判断です。必要な接続確認を断ると、依頼を送らずに終了します。
 接続は期限なしの limited で、毎回の検査と所有者が開く操作が必要です。ライブラリの既定の検査は利用不可です。対話式 CLI ワーカーは表示による検査を行います。
 単体 CLI は検証済みの manifest・入力・能力を、端末制御文字をエスケープした
 JSON 文字列として表示します。tasks list は個別の保留 ID・タスク ID、requests list は

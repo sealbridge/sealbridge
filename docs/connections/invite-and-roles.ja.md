@@ -120,11 +120,22 @@ Muse が招待を作り、Grok Bot がローカルに保存して、起動中の
   `connections sync --role requester --relay <URL>` を動かしてください。
 - 招待を使う初回 delegate も、既存の独立した接続同意の確認後に同じ申し込みを添付できます。
   作成側は検証済みタスクが招待を使用した時点で接続記録を作り、依頼側は署名付き接続受諾を
-  受信した時点で逆方向の接続記録を作ります。TTY / MCP で同意を断った場合や接続確認チャネルがない場合も
-  従来の招待タスクの経路は維持しますが、依頼側の接続同意を勝手に作りません。
-  `--auto-approve`・`--auto-accept` は接続同意の確認に回答しません。
+  受信した時点で逆方向の接続記録を作ります。対話端末の `delegate` では送信確認の後に接続同意を
+  確認します。CLI・MCP・SDK で接続確認を断ると、依頼も接続の申し込みも送信せずに終了します。
+  MCP は `CONNECTION_CONSENT_REJECTED` と相手の DID を返します。複数宛先の依頼では必要な送信承認と
+  接続同意を待ちます。拒否、時間切れ、期限切れの招待があれば全件中止します。
+  接続フォームに対応しない MCP ホストでは、送信承認を無効にした構成で招待による依頼ができます。
+  明示的に単発で送るには CLI の `--no-connect` を使います。`--auto-approve` や
+  `--auto-accept` を使う場合も接続確認には別途回答してください。
 
-非対話 CLI の `delegate --to` / `--invite` は、招待先への明示的な送信を接続同意として扱います。招待の owner/agent DID と一致する署名付きタスク ACCEPT を検証した後、保存側にも接続を記録します。受信許可は read/write とも `off` で、記録時の通知か `connections list` に表示された接続名で `connections allow <接続名>` を実行します。接続名は `accept --alias` で保存した名前を使い、明示された保存名がなければ相手の表示名から作ります。通知と `connections list` は実際の名前を表示します。別の DID が保存名を使用中なら表示名から作った名前に切り替え、通知・JSON で衝突を案内します。`--no-connect` は単発送信用に記録を省略します。TTY の確認と MCP elicitation は変更しません。到達前の失敗、DID 不一致、`CONNECTION_TARGET_CONFLICT` では記録せず、再送で記録・別名・許可設定を上書きしません。記録時は日英の stderr 通知と JSON `connectionRecorded: {peerOwnerDid, message}` を出します。`accept` 自体は引き続き保存だけです。
+旧版の CLI や MCP で接続を断った後に依頼が送られた場合は、受信したワーカーの持ち主に、
+そのワーカーの鍵で `sealbridge connections list --role worker` を実行してもらってください。
+ワーカーの持ち主は依頼者の DID を確認し、
+`sealbridge connections disconnect <依頼者のDID> --role worker` を端末で承認すると、
+自分の側の接続を削除できます。依頼者側にも接続記録がある場合は、依頼者本人が
+`--role requester` とワーカーの DID を使って同じ操作を行えます。
+
+非対話 CLI の `delegate --to` / `--invite` は、招待先への明示的な送信を接続同意として扱います。招待の owner/agent DID と一致する署名付きタスク ACCEPT を検証した後、保存側にも接続を記録します。受信許可は read/write とも `off` で、記録時の通知か `connections list` に表示された接続名で `connections allow <接続名>` を実行します。接続名は `accept --alias` で保存した名前を使い、明示された保存名がなければ相手の表示名から作ります。通知と `connections list` は実際の名前を表示します。別の DID が保存名を使用中なら表示名から作った名前に切り替え、通知・JSON で衝突を案内します。`--no-connect` は単発送信用に記録を省略します。到達前の失敗、DID 不一致、`CONNECTION_TARGET_CONFLICT` では記録せず、再送で記録・別名・許可設定を上書きしません。記録時は日英の stderr 通知と JSON `connectionRecorded: {peerOwnerDid, message}` を出します。`accept` 自体は引き続き保存だけです。
 
 接続記録は失敗しても受諾済みの作業を中断しません。日英の stderr と JSON の `connectionRecordWarning`（コード `CONNECTION_RECORD_FAILED`）で、delegate の再実行または TTY/MCP の確認で記録するよう案内します。失敗時は `connectionRecorded` を出しません。成功通知は既知のローカル名を使い、JSON には DID を保持します。stderr だけのリダイレクトでも非対話になります（stdin と stderr の両方が TTY である必要があります）。
 

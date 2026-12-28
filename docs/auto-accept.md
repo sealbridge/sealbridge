@@ -67,9 +67,12 @@ unmatched rule. Embedders must explicitly configure `autoAccept.work: "write"` t
 automate adapters that can modify resources or execute commands.
 
 The signed AgentCard advertises the complete rule. CLI, MCP requester review and invitation-page
-surfaces say “This worker responds automatically, not through a human.” The existing
-requester send and final verification approvals remain in place. Old cards omit
-the field; a remote advertisement never changes the local owner's settings.
+surfaces say “This worker responds automatically, not through a human.” The
+requester sees any configured approval prompts. Interactive CLI
+`delegate` asks before sending and stops if the requester declines the send or
+connection prompt. `--auto-approve` skips the CLI send and final verification
+prompts. Old cards omit the field. The local owner's settings determine which
+incoming tasks qualify for automatic acceptance.
 
 Every automatic acceptance carries a signed `ApprovalReceipt.authorization` with
 `kind: "auto-policy"`, `ruleVersion: 1`, and `ruleDigest` (SHA-256 of the full rule).

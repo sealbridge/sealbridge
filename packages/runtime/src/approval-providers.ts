@@ -336,6 +336,7 @@ export class WebhookApprovalProvider implements ApprovalProvider {
     try {
       parsed = await response.json();
     } catch {
+      signal.throwIfAborted();
       throw new Error('APPROVAL_REJECTED');
     }
     const approved =

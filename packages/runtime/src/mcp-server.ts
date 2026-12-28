@@ -60,6 +60,7 @@ import { LiveProtocol } from './protocol-release.js';
 import type { ProtocolReleaseOptions } from './protocol-release.js';
 import type { ConnectionHumanReviewProvider } from './connection-service.js';
 import { RequesterClient } from './session.js';
+import { DelegationConsentError, parseBatchInvite } from './delegation-consent.js';
 import { IdempotencyStore, validateIdempotencyKey } from './idempotency-store.js';
 import type { IdempotencyStoreOptions, IdempotencyOperation } from './idempotency-store.js';
 import { IDEMPOTENCY_TOOLS } from './delivery-records.js';
@@ -775,6 +776,26 @@ export class AcpMcpServer {
           true,
         );
       if (error instanceof RpcError) throw error;
+      if (error instanceof DelegationConsentError)
+        return toolResult(
+          {
+            error: error.code,
+            peerOwnerDid: error.peerOwnerDid,
+            sent: false,
+            message:
+              {
+                APPROVAL_REJECTED: 'Send approval was declined.',
+                APPROVAL_TIMEOUT: 'Send approval timed out.',
+                APPROVAL_FAILED: 'Send approval failed.',
+                APPROVAL_REVIEW_TOO_LARGE: 'The approval review was too large.',
+                INVITE_EXPIRED: 'A worker invitation expired.',
+                CONNECTION_CONSENT_TIMEOUT: 'Connection consent timed out.',
+                CONNECTION_CONSENT_REJECTED: 'Connection consent was declined.',
+                CONNECTION_CONSENT_FAILED: 'Connection review failed.',
+              }[error.code] + ' No tasks or connection offers were sent.',
+          },
+          true,
+        );
       const code = error instanceof Error ? error.message.split(':')[0] : '';
       const guidance = connectionTargetGuidance(code);
       if (guidance)
@@ -1101,6 +1122,7 @@ export class AcpMcpServer {
           ? {
               kind: 'human',
               review: async (context) => {
+                const timeout = AbortSignal.timeout(this.options.approvalTimeoutMs ?? 60000);
                 const response = (await this.rpc!.request(
                   'elicitation/create',
                   {
@@ -1110,7 +1132,7 @@ export class AcpMcpServer {
                       context.localOwnerDid +
                       ' and peer ' +
                       context.peerOwnerDid +
-                      '. Limited consent has no expiry; each task requires inspection and owner opening.',
+                      '. Limited consent has no expiry; each task requires inspection and owner opening. Declining cancels the task without sending it.',
                     requestedSchema: {
                       type: 'object',
                       properties: {
@@ -1123,9 +1145,9 @@ export class AcpMcpServer {
                       required: ['connect'],
                     },
                   },
-                  AbortSignal.timeout(this.options.approvalTimeoutMs ?? 60000),
-                )) as { action?: string; content?: { connect?: boolean } };
-                return response.action === 'accept' && response.content?.connect === true;
+                  context.signal ? AbortSignal.any([timeout, context.signal]) : timeout,
+                )) as { action?: string; content?: { connect?: boolean } } | null;
+                return response?.action === 'accept' && response.content?.connect === true;
               },
             }
           : undefined),
@@ -1405,7 +1427,9 @@ export class AcpMcpServer {
       const item = asRecord(worker);
       if (typeof item.workerDid !== 'string') throw new RpcError(-32602, 'Invalid params');
       const inviteToken = typeof item.inviteToken === 'string' ? item.inviteToken : undefined;
-      const invite = inviteToken ? this.parseInvite(inviteToken) : undefined;
+      const invite = inviteToken
+        ? parseBatchInvite(inviteToken, this.options.allowPrivateRelay)
+        : undefined;
       this.assertWorker(invite, item.workerDid);
       if (typeof item.relayUrl === 'string') explicitRelays.push(item.relayUrl);
       if (invite) inviteUrls.push(invite.relayUrl);
@@ -1429,7 +1453,7 @@ export class AcpMcpServer {
     const request: DelegateMultiOptions = {
       signal,
       idempotencyOperation: operation,
-      beforePropose: await this.beforePropose(workers.length, !!operation),
+      beforePropose: await this.beforePropose(workers.length),
       ...taskTimeouts(args),
       workers,
       mode: args.mode,

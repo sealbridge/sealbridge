@@ -82,10 +82,10 @@ belong to the connection workflow. No contact is saved or job approved in the
 browser. After signature verification, the page guides the requester through the
 one-line installer, creating a requester key once, and saving a local `code.diff`.
 Its `sealbridge delegate --to "https://sealbridge.app/i#..." --input-file code.diff`
-example targets the verified reviewer directly. The CLI rechecks the invite and
-sends the diff encrypted through the relay. The reviewer approves the request;
-the requester reads the result before final approval. Opening the page sends no
-task and grants no approval.
+example targets the verified reviewer directly. The CLI rechecks the invite, asks
+before sending and transmits the encrypted diff through the relay after approval.
+The reviewer approves the request, and the requester reads the result before
+final approval. Opening the page sends no task and grants no approval.
 
 ## Tests
 

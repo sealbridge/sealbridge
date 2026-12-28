@@ -141,12 +141,24 @@ Connection records are created during the existing signed connection exchange:
 - The first delegate over an invite can carry the same offer after the existing
   separate connection-consent prompt. Its creator records the connection when
   the validated task redeems the invite, and the requester records the reverse
-  connection when it consumes the signed connection acceptance. Declining that
-  prompt, or using MCP without a connection-review channel, still permits the old
-  invite task path but does not invent requester-side connection consent.
-  `--auto-approve` and `--auto-accept` do not answer the connection prompt.
+  connection when it consumes the signed connection acceptance. Interactive CLI
+  `delegate` asks about sending before asking for connection consent. When CLI,
+  MCP or the SDK asks for connection consent, a refusal stops the delegation before
+  the task or offer is sent. MCP returns `CONNECTION_CONSENT_REJECTED` and the peer
+  DID. Multi-worker calls wait for every required send approval and connection
+  consent. A refusal, approval timeout or expired invitation cancels the whole call. MCP hosts without connection forms can use the invite task path when
+  send approval is disabled. For an explicit one-off send, use CLI `--no-connect`.
+  Answer any connection prompt separately when using `--auto-approve` or `--auto-accept`.
 
-Non-interactive CLI `delegate --to` / `--invite` treats an explicit send to an invite peer as connection consent. Only after verifying a signed task ACCEPT matching the invite owner/agent DIDs does it record the importer connection. Read and write acceptance remain `off`; use `connections allow <connection-name>` with the name shown in the recording notice or `connections list` to opt in. The connection uses the name saved with `accept --alias`, or a name derived from the peer display name when no explicit saved alias exists. The notice and `connections list` show the actual name. If another DID already uses the saved alias, a derived name is used and the notice/JSON explains the collision. `--no-connect` skips recording for one-off sends. TTY prompts and MCP elicitation are unchanged. Unreachable peers, DID mismatches and `CONNECTION_TARGET_CONFLICT` create no record. Repeats preserve existing records, aliases and allow settings. Recording emits a bilingual stderr notice and JSON `connectionRecorded: {peerOwnerDid, message}`. `accept` alone remains local import only.
+If an older CLI or MCP version sent a task after you declined connection consent,
+ask the receiving worker's owner to run `sealbridge connections list --role worker`
+with the identity that received the task. The worker's owner can find your DID
+and remove its local connection by running
+`sealbridge connections disconnect <requester-DID> --role worker` and confirming
+in the terminal. If the requester has a separate connection record, its owner
+can use the same commands with `--role requester` and the worker's DID.
+
+Non-interactive CLI `delegate --to` / `--invite` treats an explicit send to an invite peer as connection consent. Only after verifying a signed task ACCEPT matching the invite owner/agent DIDs does it record the importer connection. Read and write acceptance remain `off`; use `connections allow <connection-name>` with the name shown in the recording notice or `connections list` to opt in. The connection uses the name saved with `accept --alias`, or a name derived from the peer display name when no explicit saved alias exists. The notice and `connections list` show the actual name. If another DID already uses the saved alias, a derived name is used and the notice/JSON explains the collision. `--no-connect` skips recording for one-off sends. Unreachable peers, DID mismatches and `CONNECTION_TARGET_CONFLICT` create no record. Repeats preserve existing records, aliases and allow settings. Recording emits a bilingual stderr notice and JSON `connectionRecorded: {peerOwnerDid, message}`. `accept` alone remains local import only.
 
 Connection recording is best-effort: a store failure does not abort accepted work. Bilingual stderr and JSON `connectionRecordWarning` with code `CONNECTION_RECORD_FAILED` advise re-running delegate or using TTY/MCP confirmation to record it. No `connectionRecorded` is emitted on failure. Successful notices use the local alias/name when available (JSON retains the DID). Redirecting only stderr also makes the CLI non-interactive; stdin and stderr must both be TTYs.
 
