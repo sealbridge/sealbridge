@@ -237,8 +237,8 @@ importers:
   sites:
     devDependencies:
       '@noble/curves':
-        specifier: 2.5.0
-        version: 2.5.0
+        specifier: 2.5.2
+        version: 2.5.2
       '@noble/hashes':
         specifier: 2.5.1
         version: 2.5.1
@@ -550,12 +550,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@noble/curves@2.5.0':
-    resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
-    engines: {node: '>= 20.19.0'}
-
-  '@noble/hashes@2.5.0':
-    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+  '@noble/curves@2.5.2':
+    resolution: {integrity: sha512-3bU/EFdhd0MOqZOtnbY3LleUMT4ZFoGJxSWo8vZkmDnsxcQ3iUPHJ0F9PV6nQHo3RAaAG9VGy/OJYQUCk93meQ==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@2.5.1':
@@ -2055,11 +2051,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@noble/curves@2.5.0':
+  '@noble/curves@2.5.2':
     dependencies:
-      '@noble/hashes': 2.5.0
-
-  '@noble/hashes@2.5.0': {}
+      '@noble/hashes': 2.5.1
 
   '@noble/hashes@2.5.1': {}
 

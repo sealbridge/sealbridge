@@ -12,7 +12,7 @@
     "preview": "node preview.mjs"
   },
   "devDependencies": {
-    "@noble/curves": "2.5.0",
+    "@noble/curves": "2.5.2",
     "@noble/hashes": "2.5.1",
     "@playwright/test": "1.66.1",
     "buffer": "6.0.3",
