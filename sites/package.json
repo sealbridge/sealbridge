@@ -20,6 +20,6 @@
     "github-slugger": "2.0.0",
     "marked": "18.4.2",
     "qrcode": "1.5.4",
-    "sanitize-html": "2.18.2"
+    "sanitize-html": "2.19.0"
   }
 }
