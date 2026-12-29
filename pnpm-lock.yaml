@@ -73,6 +73,9 @@ importers:
       '@acp/adapters':
         specifier: workspace:*
         version: link:../packages/adapters
+      '@acp/code-review-demo':
+        specifier: workspace:*
+        version: link:../examples/code-review-demo
       '@acp/core':
         specifier: workspace:*
         version: link:../packages/core
@@ -104,6 +107,21 @@ importers:
       '@types/qrcode':
         specifier: ^1.5.6
         version: 1.5.6
+
+  examples/code-review-demo:
+    dependencies:
+      '@acp/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@acp/ledger':
+        specifier: workspace:*
+        version: link:../../packages/ledger
+      '@acp/relay':
+        specifier: workspace:*
+        version: link:../../packages/relay
+      '@acp/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
 
   examples/two-owner-demo:
     dependencies:

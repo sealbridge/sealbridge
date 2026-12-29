@@ -116,6 +116,7 @@ agent-collab-platform/
 │   └── package.json
 │
 ├── examples/
+│   ├── code-review-demo/              # 1 人で試せるローカルコードレビューのデモ
 │   └── two-owner-demo/                # MVP E2Eデモ（Owner Alice と Owner Bob の協働）
 │       ├── README.md
 │       ├── alice-policy.json          # 依頼側オーナーのHITL・権限ポリシー

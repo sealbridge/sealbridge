@@ -50,6 +50,7 @@ jobs:
           SEALBRIDGE_KEY_STORE=file sealbridge doctor --offline
           SEALBRIDGE_KEY_STORE=file sealbridge doctor
           sealbridge demo
+          sealbridge demo code-review --lang en
           sh "$GITHUB_WORKSPACE/sites/install.sh" --uninstall
           test ! -d "$HOME/.local/share/sealbridge"
       - name: Install in a clean user directory (Windows)
@@ -77,6 +78,8 @@ jobs:
           $env:SEALBRIDGE_KEY_STORE = $null
           sealbridge.cmd demo
           if ($LASTEXITCODE -ne 0) { throw 'demo failed' }
+          sealbridge.cmd demo code-review --lang ja
+          if ($LASTEXITCODE -ne 0) { throw 'packaged code review demo failed' }
           & "$env:GITHUB_WORKSPACE/sites/install.ps1" -Uninstall -NoProfile
       - name: Install with an npm-less Node (Linux and macOS)
         if: runner.os != 'Windows'

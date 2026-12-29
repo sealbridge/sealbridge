@@ -4,6 +4,11 @@ Notable changes to Sealbridge are documented here, following Keep a Changelog co
 
 ## [Unreleased]
 
+### Added
+
+- Run `sealbridge demo code-review` to try a code review on one computer with a prewritten reply and real encryption, signatures, and audit verification.
+- `sealbridge demo code-review` で、前もって書いた見本の回答を使って、暗号化・署名・監査記録の検証を含むコードレビューを 1 人で試せます。
+
 ### Fixed
 
 - Keep receiving replies while confirming a first connection. When requests overlap, read replies to later requests while earlier ones continue sending progress, and preserve replies already received in the same relay batch. The CLI now advises checking with the recipient before sending a fresh request after an invalid or out-of-sequence reply.

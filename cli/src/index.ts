@@ -8,6 +8,7 @@ import { generateKeyPair, validateSchema, signApproval } from '@acp/core';
 import type { KeyPair, Gate } from '@acp/core';
 import { parseAuditJsonl, verifyAuditEvidence } from '@acp/ledger';
 import type { AuditEvidenceVerificationOptions } from '@acp/ledger';
+import { taskSendPrompt } from './send-confirmation.js';
 import { runDemo } from '@acp/two-owner-demo';
 import { networkCommand } from './network.js';
 import { mcpServerCommand } from './mcp.js';
@@ -319,6 +320,29 @@ async function main(args: string[]) {
       break;
     }
     case 'demo': {
+      if (rest[0] === 'code-review') {
+        const args = rest.slice(1);
+        const usage = 'Usage: ' + cliName + ' demo code-review [--lang ja|en]';
+        if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
+          console.log(usage);
+          break;
+        }
+        if (
+          args.length &&
+          (args.length !== 2 || args[0] !== '--lang' || !['ja', 'en'].includes(args[1]))
+        )
+          throw new Error(usage);
+        const language = args.length
+          ? args[1] === 'ja'
+            ? 'ja'
+            : 'en'
+          : new Intl.DateTimeFormat().resolvedOptions().locale.split('-')[0] === 'ja'
+            ? 'ja'
+            : 'en';
+        const { runCodeReviewDemo } = await import('@acp/code-review-demo');
+        process.exitCode = await runCodeReviewDemo(language, taskSendPrompt, cliName);
+        break;
+      }
       if (rest.includes('--help') || rest.includes('-h')) {
         console.log('Usage: ' + cliName + ' demo [--audit-dir <directory>]');
         break;
